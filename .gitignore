@@ -27,3 +27,6 @@ staticfiles/
 
 # ローカルの秘密情報
 .env
+
+# 部品置き場
+_src

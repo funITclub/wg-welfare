@@ -1,13 +1,29 @@
-# WG テンプレート
+# 福祉従事者支援プラットフォーム WG
 
-fun IT club の WG が作るアプリのひな形（Django）。WG のリポジトリはこのテンプレートから作る。
+福祉従事者（まずはサービス管理責任者＝サビ管）のアセスメント・計画の仕事を LLM に担わせ、
+LOOP から生まれる知見を学習し続けることで、従事者の勘を支える伴奏者となる
+プラットフォーム（Assessment & Planning Support Kit）を構想している WG。
+
+## このリポジトリで動いているもの
+
+| URL | 中身 | 公開 |
+|---|---|---|
+| `/` | 構想資料（スライド20枚）。プレゼン風にページを送れる | 公開 |
+| `/tracker/issues/`・`/tracker/projects/` | WG のチケット管理（Redmine 風） | ログイン必須 |
+| `/admin/` | Django 標準の管理サイト | ログイン必須 |
+
+アプリは2つに分かれている。`welfare/` が資料の配信、`tracker/` がチケット管理で、互いに
+参照しない。`tracker/` は [funITclub/claude-plugins](https://github.com/funITclub/claude-plugins)
+の django-tracker スキルの雛形をそのまま入れたもので、`django.contrib.admin` とも独立している。
+元の pptx は `_src/`（Git には入れない）に置いてある。
+
+## メンバー
+
+（ここに書く）
 
 開発環境（VS Code ＋ Docker Desktop の Dev Container）は homepage と共通で、手順は
 [開発環境と手順](https://github.com/funITclub/homepage/blob/main/docs/development.md) にある。
 このリポジトリを開いてコンテナができたら、`F5` でサイトが起動する。
-
-> WG のリポジトリを作ったら、この README の先頭を「WG の名前・作っているもの・メンバー」に
-> 書き換える。下の「開発の流れ」以降は残しておく。
 
 ## 開発の流れ
 
@@ -66,7 +82,8 @@ WG のリポジトリは複数人で触るので、**`main` に直接 push し�
 
 ```
 config/                設定（共通 settings_common / 本番 settings / 開発 settings_dev）
-core/                  最初のアプリ。トップページとテストだけ入っている
+welfare/               構想資料のスライド（トップページ）とテスト
+tracker/               チケット管理（プロジェクトと課題の一覧・詳細・作成・編集・削除）
 .devcontainer/         開発環境（VS Code の Dev Container）の定義
 .vscode/               VS Code の共通設定（F5 の起動構成・タスク）
 .github/workflows/     PR と main への push でテストを流す
