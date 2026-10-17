@@ -151,8 +151,8 @@
 <body>
 <header class="top"><span class="title">管理画面</span></header>
 <nav class="main">
-    <a href="{% url 'tracker:issue_list' %}" {% if section == 'issues' %}class="is-current"{% endif %}>チケット</a>
-    <a href="{% url 'tracker:project_list' %}" {% if section == 'projects' %}class="is-current"{% endif %}>プロジェクト</a>
+    <a href="{% url 'welfare_tracker:issue_list' %}" {% if section == 'issues' %}class="is-current"{% endif %}>チケット</a>
+    <a href="{% url 'welfare_tracker:project_list' %}" {% if section == 'projects' %}class="is-current"{% endif %}>プロジェクト</a>
 </nav>
 <main>
     {% block content %}{% endblock %}
