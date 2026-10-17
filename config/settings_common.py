@@ -20,7 +20,10 @@ INSTALLED_APPS = [
     # 自作アプリ。WG のアプリはここに足していく。
     # アプリは WG ごとに一意な名前にする（core のままにしない。README の「公開」）。
     # apps.py は置かない。本番では wg.<名前> として読み込まれるため。
-    'core',
+    'welfare',
+
+    # チケット管理。django.contrib.admin とは独立していて、相互に依存しない。
+    'tracker',
 ]
 
 MIDDLEWARE = [
