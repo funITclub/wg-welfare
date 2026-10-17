@@ -248,3 +248,21 @@ class ListOperationLinkTests(TrackerTestCase):
         html = self.client.get(self.open_issue.get_absolute_url()).content.decode()
         self.assertIn(reverse('welfare_tracker:issue_update', args=[self.open_issue.pk]), html)
         self.assertIn(reverse('welfare_tracker:issue_delete', args=[self.open_issue.pk]), html)
+
+
+class PublicAccessTests(TestCase):
+    """本番は既定で全画面ログイン必須なので、すべてのビューを明示的に外してある。"""
+
+    def test_every_view_is_public(self):
+        from welfare_tracker import views
+        names = [
+            'IssueListView', 'IssueDetailView', 'IssueCreateView',
+            'IssueUpdateView', 'IssueDeleteView', 'ProjectListView',
+            'ProjectDetailView', 'ProjectCreateView', 'ProjectUpdateView',
+            'ProjectDeleteView',
+        ]
+        for name in names:
+            view = getattr(views, name)
+            self.assertIs(
+                view.dispatch.login_required, False,
+                '{} に login_not_required が付いていない'.format(name))

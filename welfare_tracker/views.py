@@ -1,5 +1,7 @@
+from django.contrib.auth.decorators import login_not_required
 from django.db.models import Count, Q
 from django.urls import reverse_lazy
+from django.utils.decorators import method_decorator
 from django.views import generic
 
 from .forms import IssueFilterForm, IssueForm, ProjectForm
@@ -18,6 +20,7 @@ SORTABLE = {
 }
 
 
+@method_decorator(login_not_required, name='dispatch')
 class IssueListView(generic.ListView):
     """チケット一覧。絞り込みと並べ替えができる。"""
 
@@ -67,6 +70,7 @@ class IssueListView(generic.ListView):
         return context
 
 
+@method_decorator(login_not_required, name='dispatch')
 class IssueDetailView(generic.DetailView):
     model = Issue
     template_name = 'welfare_tracker/issue_detail.html'
@@ -74,6 +78,7 @@ class IssueDetailView(generic.DetailView):
     extra_context = {'section': 'issues'}
 
 
+@method_decorator(login_not_required, name='dispatch')
 class IssueCreateView(generic.CreateView):
     model = Issue
     form_class = IssueForm
@@ -89,6 +94,7 @@ class IssueCreateView(generic.CreateView):
         return initial
 
 
+@method_decorator(login_not_required, name='dispatch')
 class IssueUpdateView(generic.UpdateView):
     model = Issue
     form_class = IssueForm
@@ -96,6 +102,7 @@ class IssueUpdateView(generic.UpdateView):
     extra_context = {'section': 'issues'}
 
 
+@method_decorator(login_not_required, name='dispatch')
 class IssueDeleteView(generic.DeleteView):
     model = Issue
     template_name = 'welfare_tracker/issue_confirm_delete.html'
@@ -104,6 +111,7 @@ class IssueDeleteView(generic.DeleteView):
     success_url = reverse_lazy('welfare_tracker:issue_list')
 
 
+@method_decorator(login_not_required, name='dispatch')
 class ProjectListView(generic.ListView):
     model = Project
     template_name = 'welfare_tracker/project_list.html'
@@ -118,6 +126,7 @@ class ProjectListView(generic.ListView):
         )
 
 
+@method_decorator(login_not_required, name='dispatch')
 class ProjectDetailView(generic.DetailView):
     model = Project
     template_name = 'welfare_tracker/project_detail.html'
@@ -138,6 +147,7 @@ class ProjectDetailView(generic.DetailView):
         return context
 
 
+@method_decorator(login_not_required, name='dispatch')
 class ProjectCreateView(generic.CreateView):
     model = Project
     form_class = ProjectForm
@@ -145,6 +155,7 @@ class ProjectCreateView(generic.CreateView):
     extra_context = {'section': 'projects'}
 
 
+@method_decorator(login_not_required, name='dispatch')
 class ProjectDeleteView(generic.DeleteView):
     model = Project
     template_name = 'welfare_tracker/project_confirm_delete.html'
@@ -155,6 +166,7 @@ class ProjectDeleteView(generic.DeleteView):
     extra_context = {'section': 'projects'}
 
 
+@method_decorator(login_not_required, name='dispatch')
 class ProjectUpdateView(generic.UpdateView):
     model = Project
     form_class = ProjectForm

@@ -9,7 +9,7 @@ LOOP から生まれる知見を学習し続けることで、従事者の勘を
 | URL | 中身 | 公開 |
 |---|---|---|
 | `/` | 構想資料（スライド20枚）。プレゼン風にページを送れる | 公開 |
-| `/tracker/issues/`・`/tracker/projects/` | WG のチケット管理（Redmine 風）。本番では `/welfare/tracker/…` | ログイン必須 |
+| `/tracker/issues/`・`/tracker/projects/` | WG のチケット管理（Redmine 風）。本番では `/welfare/tracker/…` | 公開 |
 | `/admin/` | Django 標準の管理サイト | ログイン必須 |
 
 アプリは2つに分かれている。`welfare/` が資料の配信、`welfare_tracker/` がチケット管理で、
