@@ -23,7 +23,7 @@ INSTALLED_APPS = [
     'welfare',
 
     # チケット管理。django.contrib.admin とは独立していて、相互に依存しない。
-    'tracker',
+    'welfare_tracker',
 ]
 
 MIDDLEWARE = [

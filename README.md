@@ -9,12 +9,15 @@ LOOP から生まれる知見を学習し続けることで、従事者の勘を
 | URL | 中身 | 公開 |
 |---|---|---|
 | `/` | 構想資料（スライド20枚）。プレゼン風にページを送れる | 公開 |
-| `/tracker/issues/`・`/tracker/projects/` | WG のチケット管理（Redmine 風） | ログイン必須 |
+| `/tracker/issues/`・`/tracker/projects/` | WG のチケット管理（Redmine 風）。本番では `/welfare/tracker/…` | ログイン必須 |
 | `/admin/` | Django 標準の管理サイト | ログイン必須 |
 
-アプリは2つに分かれている。`welfare/` が資料の配信、`tracker/` がチケット管理で、互いに
-参照しない。`tracker/` は [funITclub/claude-plugins](https://github.com/funITclub/claude-plugins)
+アプリは2つに分かれている。`welfare/` が資料の配信、`welfare_tracker/` がチケット管理で、
+互いに参照しない。`welfare_tracker/` は [funITclub/claude-plugins](https://github.com/funITclub/claude-plugins)
 の django-tracker スキルの雛形をそのまま入れたもので、`django.contrib.admin` とも独立している。
+
+アプリの名前に WG の名前を付けてあるのは、公開のとき homepage の中で動かすため
+（ほかの WG にも `tracker` があると、アプリ名・テンプレート・URL がぶつかって起動できない）。
 元の pptx は `_src/`（Git には入れない）に置いてある。
 
 ## メンバー
@@ -83,7 +86,7 @@ WG のリポジトリは複数人で触るので、**`main` に直接 push し�
 ```
 config/                設定（共通 settings_common / 本番 settings / 開発 settings_dev）
 welfare/               構想資料のスライド（トップページ）とテスト
-tracker/               チケット管理（プロジェクトと課題の一覧・詳細・作成・編集・削除）
+welfare_tracker/       チケット管理（手元は /tracker/、本番は /welfare/tracker/）
 .devcontainer/         開発環境（VS Code の Dev Container）の定義
 .vscode/               VS Code の共通設定（F5 の起動構成・タスク）
 .github/workflows/     PR と main への push でテストを流す
