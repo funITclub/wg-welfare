@@ -1,0 +1,43 @@
+// リポジトリで共有する VS Code の設定。個人の好み（テーマ・フォントなど）はここに書かず、
+// ユーザー設定に置く。
+{
+    // 改行コードは LF に揃える（.gitattributes と同じ）。Windows でも CRLF にしない。
+    // シェルスクリプトが CRLF になるとコンテナの中で動かなくなる。
+    "files.eol": "\n",
+    "files.encoding": "utf8",
+    "files.insertFinalNewline": true,
+    "files.trimFinalNewlines": true,
+    "files.trimTrailingWhitespace": true,
+    "[markdown]": {
+        // Markdown の行末の空白2つは改行の意味を持つので消さない。
+        "files.trimTrailingWhitespace": false
+    },
+
+    // main のままコミットしようとしたら、新しいブランチを作らせる（main はプルリクエストでだけ変える）。
+    // WG のリポジトリは非公開で、GitHub 側で main を守るルールを掛けられないため。
+    "git.branchProtection": ["main"],
+    "git.branchProtectionPrompt": "alwaysCommitToNewBranch",
+
+    "editor.insertSpaces": true,
+    "editor.tabSize": 4,
+    "editor.detectIndentation": false,
+    "editor.rulers": [100],
+
+    // テンプレートを Django テンプレートとして扱う（{% %} の色分け・補完）。
+    "files.associations": {
+        "**/templates/**/*.html": "django-html"
+    },
+    "emmet.includeLanguages": {
+        "django-html": "html"
+    },
+
+    // 生成物・手元専用のファイルは検索に出さない。
+    "search.exclude": {
+        "**/venv": true,
+        "**/.venv": true,
+        "**/staticfiles": true
+    },
+    "files.exclude": {
+        "**/__pycache__": true
+    }
+}
