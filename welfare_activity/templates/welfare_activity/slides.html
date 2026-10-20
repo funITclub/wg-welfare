@@ -3,7 +3,7 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>福祉従事者支援プラットフォーム構想 | fun IT club</title>
+    <title>{{ wg.slides_title }} | fun IT club</title>
     <style>
         /*
          * 配色・字送りは元の pptx（福祉従事者支援プラットフォーム構想.pptx）から抽出した値。
@@ -293,7 +293,10 @@
         }
         .nav-btn:hover { background: #D3E8E5; }
         .nav-btn:disabled { opacity: .35; cursor: default; }
+        .nav-back { font-size: .8rem; font-weight: 700; color: var(--muted); text-decoration: none; white-space: nowrap; }
+        .nav-back:hover { text-decoration: underline; }
         .counter { font-size: .8rem; font-weight: 700; color: var(--muted); margin: 0 auto; letter-spacing: .06em; }
+        body.tone-navy .nav-back, body.tone-teal .nav-back { color: var(--deep-text); }
         body.tone-navy .counter, body.tone-teal .counter { color: var(--deep-text); }
         .dots { display: none; gap: .3rem; }
         .dot { width: .45rem; height: .45rem; border-radius: 50%; background: var(--ring); border: 0; padding: 0; cursor: pointer; }
@@ -944,6 +947,7 @@
 
 <div class="controls">
     <div class="controls-inner">
+        <a class="nav-back" href="{% url 'welfare_activity:home' %}">‹ 活動ページ</a>
         <button class="nav-btn" id="prev" type="button">‹ 前</button>
         <span class="counter" id="counter">01 / 20</span>
         <span class="dots" id="dots"></span>
