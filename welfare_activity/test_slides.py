@@ -20,9 +20,9 @@ class SlidesViewTests(TestCase):
         self.assertContains(self.response, '仕事と知見が循環する基盤をつくる')
 
     def test_every_slide_has_a_section(self):
-        """スライド 1 枚＝1 セクション。表紙を含めて 20 枚ぶん。"""
-        self.assertEqual(self.html.count('<section class="slide'), 20)
-        for number in range(1, 21):
+        """スライド 1 枚＝1 セクション。表紙を含めて 14 枚ぶん。"""
+        self.assertEqual(self.html.count('<section class="slide'), 14)
+        for number in range(1, 15):
             self.assertContains(self.response, 'id="s{}"'.format(number))
 
     def test_each_slide_heading_is_shown(self):
@@ -36,13 +36,7 @@ class SlidesViewTests(TestCase):
             '蓄積するのは「データ」ではなく「知見」',
             '知見バンク＝知見を学習したモデル',
             '医療では実現している：NYUTron',
-            '従事者がほぼ無料で使い、モデルが育つ',
-            '参考：Indeedの成長モデル',
-            'Indeedモデルから何を借りるか',
             'アーキテクチャの考え方',
-            'PoCは0円で始められる',
-            'サビ管1万人で、年 約1,350万円',
-            '費用は広告で賄う',
             '従来の業務システムとの違い',
             '成長する仕事の基盤をつくる。',
             'ITエンジニアの仕事の意義が変わる',
@@ -54,19 +48,25 @@ class SlidesViewTests(TestCase):
         for kicker in ['構想共有・ディスカッション資料', '出発点は従事者', '同じ構造の専門職',
                        '問題意識', '構想の核心', 'Assessment &amp; Planning Support Kit',
                        '役割の再設計', '知見とは', 'プラットフォームの中核', '先行事例',
-                       '普及と事業のモデル', '事例', '本構想への応用', 'エンジニアリング',
-                       'インフラ', 'インフラ（事業が軌道に乗ったとき）', '収益モデル', '比較',
+                       'エンジニアリング', '比較',
                        '最大の設計思想', 'ITエンジニアの矜持']:
             self.assertContains(self.response, '<p class="kicker">{}</p>'.format(kicker))
 
+    def test_business_simulation_slides_are_removed(self):
+        """事業の試算（Indeed の事例・インフラ費用・広告収益）は構想資料から外した。"""
+        for heading in ['従事者がほぼ無料で使い、モデルが育つ', '参考：Indeedの成長モデル',
+                        'Indeedモデルから何を借りるか', 'PoCは0円で始められる',
+                        'サビ管1万人で、年 約1,350万円', '費用は広告で賄う']:
+            self.assertNotContains(self.response, heading)
+
     def test_speaker_notes_are_shown_as_supplements(self):
         """発表者ノートがあるスライドは、補足として本文の下に出す。"""
-        self.assertEqual(self.html.count('class="note-label"'), 15)
+        self.assertEqual(self.html.count('class="note-label"'), 10)
         self.assertContains(self.response, '構想を共有し、論点について意見をいただく場として進めます。')
         self.assertContains(self.response, '主旋律を奏でるのは、いつも従事者自身です。')
 
     def test_tables_scroll_sideways_on_narrow_screens(self):
-        self.assertEqual(self.html.count('<div class="table-wrap">'), 3)
+        self.assertEqual(self.html.count('<div class="table-wrap">'), 2)
 
     def test_is_mobile_friendly(self):
         self.assertContains(self.response, 'name="viewport"')

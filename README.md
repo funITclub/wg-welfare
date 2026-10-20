@@ -9,7 +9,7 @@ LOOP から生まれる知見を学習し続けることで、従事者の勘を
 | URL | 中身 | 公開 |
 |---|---|---|
 | `/activity/` | 活動ページのトップ。WG の紹介、構想資料への案内、チケットの様子（件数・期日が近いもの・最近の動き・プロジェクトの進み具合）、参加のしかた。本番では `/welfare/activity/` | 公開 |
-| `/activity/slides/` | 構想資料（スライド20枚）。プレゼン風にページを送れる | 公開 |
+| `/activity/slides/` | 構想資料（スライド14枚）。プレゼン風にページを送れる | 公開 |
 | `/activity/tracker/issues/`・`/activity/tracker/projects/` | WG のチケット管理（Redmine 風） | 公開 |
 | `/` | WG が作る Web アプリの場所。できるまでは `/activity/` へ転送する（手元だけ） | — |
 | `/admin/` | Django 標準の管理サイト | ログイン必須 |
