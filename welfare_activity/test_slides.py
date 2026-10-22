@@ -77,8 +77,9 @@ class SlidesViewTests(TestCase):
                        '#B5761A', '#EEF1F2', '#E4F1EF', '#FCF1DE', '#5B6B70']:
             self.assertContains(self.response, colour)
 
-    def test_links_back_to_the_activity_page(self):
-        self.assertContains(self.response, 'href="{}"'.format(reverse('welfare_activity:home')))
+    def test_has_a_close_button(self):
+        """「閉じる」はタブを閉じる。閉じられないときは活動ページへ移る。"""
+        self.assertContains(self.response, 'id="close-tab" href="{}"'.format(reverse('welfare_activity:home')))
 
     def test_has_slide_navigation(self):
         """プレゼン風のページ送り。"""
