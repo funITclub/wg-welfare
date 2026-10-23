@@ -1,6 +1,7 @@
 name: 機能
 description: 作ること・足すこと・調べること
 labels: [enhancement]
+projects: ["funITclub/3"]
 body:
   - type: markdown
     attributes:

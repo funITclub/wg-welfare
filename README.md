@@ -22,8 +22,10 @@ WG が自分で書き換える（個人の名前・連絡先は書かない）�
 活動ページはそれを 5 分ごとに読み直して出す。**題名と本文は活動ページで一般公開される**ので、
 個人の名前・連絡先、パスワードや API キーは書かない（担当者・コメント・画像は活動ページに出ない）。
 手元で開いたときにチケットを出すには、`GITHUB_TOKEN=$(gh auth token)` を付けて runserver を起動する
-（付けなければ「GitHub に繋がっていません」と出る）。ステータス・優先度・期日を使うときは、
-wg-activity スキルの手順で org の Project を複製して `welfare_activity/content.py` の `GITHUB_PROJECT` に番号を書く。
+（付けなければ「GitHub に繋がっていません」と出る）。ステータス・優先度・期日・プロジェクトは、
+org の Project [3 番](https://github.com/orgs/funITclub/projects/3)（チーム wg-welfare が書ける）で動かす。
+issue フォームから立てたチケットは自動でボードに入り、「新規」になる。Project を読むには
+`gh auth refresh -h github.com -s read:project` が要る。
 
 アプリの名前に WG の名前を付けてあるのは、公開のとき homepage の中で動かすため
 （ほかの WG にも同じ名前のアプリがあると、アプリ名・テンプレート・URL がぶつかって起動できない）。

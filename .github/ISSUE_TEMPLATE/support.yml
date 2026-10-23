@@ -1,6 +1,7 @@
 name: サポート
 description: 困っていること・聞きたいこと
 labels: [question]
+projects: ["funITclub/3"]
 body:
   - type: markdown
     attributes:
