@@ -1,6 +1,7 @@
 name: バグ
 description: 動かない・おかしいところを知らせる
 labels: [bug]
+projects: ["funITclub/3"]
 body:
   - type: markdown
     attributes:
