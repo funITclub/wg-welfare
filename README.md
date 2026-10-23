@@ -10,13 +10,20 @@ LOOP から生まれる知見を学習し続けることで、従事者の勘を
 |---|---|---|
 | `/activity/` | 活動ページのトップ。WG の紹介、構想資料への案内、チケットの様子（件数・期日が近いもの・最近の動き・プロジェクトの進み具合）、参加のしかた。本番では `/welfare/activity/` | 公開 |
 | `/activity/slides/` | 構想資料（スライド14枚）。プレゼン風にページを送れる | 公開 |
-| `/activity/tracker/issues/`・`/activity/tracker/projects/` | WG のチケット管理（Redmine 風） | 公開 |
+| `/activity/tracker/issues/`・`/activity/tracker/projects/` | WG のチケットの一覧・詳細（Redmine 風）。GitHub の Issue を読んで出すだけで、書き込む画面は無い | 公開 |
 | `/` | WG が作る Web アプリの場所。できるまでは `/activity/` へ転送する（手元だけ） | — |
 | `/admin/` | Django 標準の管理サイト | ログイン必須 |
 
 `welfare_activity/` は [funITclub/claude-plugins](https://github.com/funITclub/claude-plugins)
 の wg-activity スキルで入れたもの。紹介文や資料の題は `welfare_activity/content.py` に書いてあり、
 WG が自分で書き換える（個人の名前・連絡先は書かない）。`django.contrib.admin` とは独立している。
+
+**チケットはこのリポジトリの Issue に書く**（右上の New issue から、バグ・機能・サポートのフォームで）。
+活動ページはそれを 5 分ごとに読み直して出す。**題名と本文は活動ページで一般公開される**ので、
+個人の名前・連絡先、パスワードや API キーは書かない（担当者・コメント・画像は活動ページに出ない）。
+手元で開いたときにチケットを出すには、`GITHUB_TOKEN=$(gh auth token)` を付けて runserver を起動する
+（付けなければ「GitHub に繋がっていません」と出る）。ステータス・優先度・期日を使うときは、
+wg-activity スキルの手順で org の Project を複製して `welfare_activity/content.py` の `GITHUB_PROJECT` に番号を書く。
 
 アプリの名前に WG の名前を付けてあるのは、公開のとき homepage の中で動かすため
 （ほかの WG にも同じ名前のアプリがあると、アプリ名・テンプレート・URL がぶつかって起動できない）。
@@ -87,10 +94,11 @@ WG のリポジトリは複数人で触るので、**`main` に直接 push し�
 
 ```
 config/                設定（共通 settings_common / 本番 settings / 開発 settings_dev）
-welfare_activity/      活動ページ・構想資料・チケット管理（手元は /activity/、本番は /welfare/activity/）
+welfare_activity/      活動ページ・構想資料・チケットの一覧（手元は /activity/、本番は /welfare/activity/）
 .devcontainer/         開発環境（VS Code の Dev Container）の定義
 .vscode/               VS Code の共通設定（F5 の起動構成・タスク）
 .github/workflows/     PR と main への push でテストを流す
+.github/ISSUE_TEMPLATE/  チケットのフォーム（バグ・機能・サポート。題名と本文は一般公開の注意書きつき）
 ```
 
 アプリを足すときは `python manage.py startapp <名前>` で作り、
