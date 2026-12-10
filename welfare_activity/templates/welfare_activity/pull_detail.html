@@ -1,0 +1,37 @@
+{% extends 'welfare_activity/base.html' %}
+{% block title %}{% if pull %}PR #{{ pull.number }} {{ pull.title }}{% else %}PR{% endif %} | {{ wg.name }}{% endblock %}
+{% block content %}
+{% if pull %}
+<h1>PR <a href="{{ pull.url }}" target="_blank" rel="noopener noreferrer" title="GitHub で開く" aria-label="#{{ pull.number }} を GitHub で開く（別タブで開きます）">#{{ pull.number }}</a></h1>
+
+<div class="toolbar">
+    <a class="btn" href="{% url 'welfare_activity:pull_list' %}">一覧へ</a>
+</div>
+
+<div class="box">
+    <p style="font-size:1rem;font-weight:bold;margin-bottom:.6rem">{{ pull.title }}</p>
+    <dl class="attrs">
+        <dt>状態</dt><dd><span class="badge s-{{ pull.status_css }}">{{ pull.status }}</span></dd>
+        <dt>閉じるチケット</dt><dd>{% for ticket in pull.closes %}<a href="{{ ticket.get_absolute_url }}">#{{ ticket.number }} {{ ticket.title }}</a>{% if not forloop.last %}<br>{% endif %}{% empty %}—{% endfor %}</dd>
+        <dt>変更</dt><dd>{{ pull.changed_files }} ファイル（+{{ pull.additions }} 行 −{{ pull.deletions }} 行）。中身は GitHub で見られます</dd>
+        <dt>登録日</dt><dd>{{ pull.created_at|date:"Y-m-d H:i" }}</dd>
+        <dt>更新日</dt><dd>{{ pull.updated_at|date:"Y-m-d H:i" }}</dd>
+        {% if pull.merged_at %}<dt>マージ</dt><dd>{{ pull.merged_at|date:"Y-m-d H:i" }}</dd>
+        {% elif pull.closed_at %}<dt>閉じた日</dt><dd>{{ pull.closed_at|date:"Y-m-d H:i" }}</dd>{% endif %}
+        <dt>コメント</dt><dd>{{ pull.comment_count }} 件{% if pull.comment_count %}（GitHub で読めます）{% endif %}</dd>
+    </dl>
+</div>
+
+<h2>説明</h2>
+{% if pull.body %}
+    <div class="markdown">{{ pull.body|safe }}</div>
+    {% if pull.body_had_images %}<p class="note">画像は GitHub で見られます（WG のメンバー向け）。</p>{% endif %}
+{% else %}
+    <p class="empty">説明はありません。</p>
+{% endif %}
+{% else %}
+<h1>PR</h1>
+{% if board.has_data and not board.has_pulls %}<p class="notice">いま GitHub から PR を読めません。</p>{% endif %}
+<p><a class="btn" href="{% url 'welfare_activity:pull_list' %}">一覧へ</a></p>
+{% endif %}
+{% endblock %}

@@ -2,10 +2,9 @@
 {% block title %}{% if issue %}#{{ issue.number }} {{ issue.title }}{% else %}チケット{% endif %} | {{ wg.name }}{% endblock %}
 {% block content %}
 {% if issue %}
-<h1>{{ issue.tracker_label }} #{{ issue.number }}</h1>
+<h1>{{ issue.tracker_label }} <a href="{{ issue.url }}" target="_blank" rel="noopener noreferrer" title="GitHub で開く" aria-label="#{{ issue.number }} を GitHub で開く（別タブで開きます）">#{{ issue.number }}</a></h1>
 
 <div class="toolbar">
-    <a class="btn primary" href="{{ issue.url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub で開く（別タブで開きます）">GitHub で開く</a>
     <a class="btn" href="{% url 'welfare_activity:issue_list' %}">一覧へ</a>
 </div>
 
@@ -27,6 +26,25 @@
         <dt>コメント</dt><dd>{{ issue.comment_count }} 件{% if issue.comment_count %}（GitHub で読めます）{% endif %}</dd>
     </dl>
 </div>
+
+{% if issue.pulls %}
+<h2>このチケットを閉じる PR</h2>
+<table class="list">
+    <thead>
+        <tr><th class="num">#</th><th class="nowrap">状態</th><th>題名</th><th class="nowrap">更新日</th></tr>
+    </thead>
+    <tbody>
+    {% for pull in issue.pulls %}
+        <tr {% if not pull.is_open and not pull.is_merged %}class="closed-row"{% endif %}>
+            <td class="num" data-label="#"><a href="{{ pull.get_absolute_url }}">{{ pull.number }}</a></td>
+            <td class="nowrap" data-label="状態"><span class="badge s-{{ pull.status_css }}">{{ pull.status }}</span></td>
+            <td class="subject" data-label="題名"><a href="{{ pull.get_absolute_url }}">{{ pull.title }}</a></td>
+            <td class="nowrap" data-label="更新日">{{ pull.updated_at|date:"Y-m-d H:i" }}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+{% endif %}
 
 <h2>説明</h2>
 {% if issue.body %}

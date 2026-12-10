@@ -59,6 +59,24 @@ def issue(number, title, *, state='OPEN', reason=None, labels=(), fields=None,
     return node
 
 
+def pull(number, title, *, state='OPEN', draft=False, review=None, closes=(), other_repo=(),
+         updated=None, merged=None, body_html=''):
+    """GitHub の PR 1 件（github.PULLS_QUERY の応答の形）。"""
+    updated = updated or timezone.now() - number * datetime.timedelta(minutes=30)
+    refs = [{'number': n, 'repository': {'name': content.GITHUB_REPO}} for n in closes]
+    refs += [{'number': n, 'repository': {'name': 'wg-other'}} for n in other_repo]
+    return {
+        'number': number, 'title': title,
+        'url': f'https://github.com/funITclub/wg-x/pull/{number}',
+        'bodyHTML': body_html, 'state': state, 'isDraft': draft, 'reviewDecision': review,
+        'createdAt': '2026-10-01T00:00:00Z', 'updatedAt': updated.isoformat(),
+        'closedAt': None, 'mergedAt': merged.isoformat() if merged else None,
+        'changedFiles': 3, 'additions': 40, 'deletions': 5,
+        'comments': {'totalCount': 2},
+        'closingIssuesReferences': {'nodes': refs},
+    }
+
+
 def options(*names):
     return [{'id': f'opt-{name}', 'name': name, 'description': ''} for name in names]
 
@@ -122,6 +140,22 @@ class ProjectBoardTestCase(BoardTestCase):
             issue(2, '古いリンクを直す', labels=['question'], fields={
                 'Status': status('解決'), 'プロジェクト': ('opt-tools', '社内ツール')}),
             issue(3, '表示が崩れる', labels=['bug'], fields={}),
+        ]
+
+
+class PullBoardTestCase(BoardTestCase):
+    """PR も読める WG（App に PR の読み取りがある・手元の GITHUB_TOKEN）。"""
+
+    def setUp(self):
+        super().setUp()
+        self.data['pulls'] = self.make_pulls()
+
+    def make_pulls(self):
+        now = timezone.now()
+        return [
+            pull(10, 'ログイン画面の下書き', draft=True, closes=[1]),
+            pull(11, 'リンクを直す', state='MERGED', closes=[2], merged=now - datetime.timedelta(minutes=1)),
+            pull(12, 'やめた案', state='CLOSED'),
         ]
 
 
@@ -288,11 +322,14 @@ class IssueListTests(BoardTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.context['sort'], '-updated_at')
 
-    def test_links_to_github_for_new_tickets(self):
-        self.assertContains(
-            self.get(),
-            f'href="https://github.com/funITclub/{content.GITHUB_REPO}/issues/new/choose" '
-            'target="_blank" rel="noopener noreferrer"')
+    def test_number_opens_the_issue_on_github(self):
+        """番号は GitHub の Issue へ（別タブ）、題名は活動ページの詳細へ。GitHub へのボタンは置かない。"""
+        response = self.get()
+        self.assertContains(response, 'href="https://github.com/funITclub/wg-x/issues/1" '
+                                      'target="_blank" rel="noopener noreferrer"')
+        self.assertContains(response, 'href="{}"'.format(reverse('welfare_activity:issue_detail', args=[1])))
+        self.assertNotContains(response, '/issues/new/choose')
+        self.assertNotContains(response, 'class="btn primary"')
 
     def test_no_project_columns_without_a_project(self):
         response = self.get()
@@ -340,10 +377,10 @@ class ProjectIssueListTests(ProjectBoardTestCase):
         response = self.get(state='all', sort='status')
         self.assertEqual([t.status for t in response.context['issues']], ['新規', '進行中', '解決'])
 
-    def test_project_columns_and_board_link(self):
+    def test_project_columns_without_a_board_button(self):
         response = self.get()
         self.assertContains(response, '優先度')
-        self.assertContains(response, 'href="{}"'.format(PROJECT['url']))
+        self.assertNotContains(response, 'href="{}"'.format(PROJECT['url']))  # ボードのボタンは置かない
 
 
 class IssueDetailTests(BoardTestCase):
@@ -356,10 +393,11 @@ class IssueDetailTests(BoardTestCase):
         self.assertContains(response, 'ログイン画面を作る')
         self.assertContains(response, '<p>本文の<strong>説明</strong></p>', html=True)
 
-    def test_links_to_github(self):
-        self.assertContains(
-            self.get(1), 'href="https://github.com/funITclub/wg-x/issues/1" '
-                         'target="_blank" rel="noopener noreferrer"')
+    def test_number_links_to_github(self):
+        response = self.get(1)
+        self.assertContains(response, '機能 <a href="https://github.com/funITclub/wg-x/issues/1" '
+                                      'target="_blank" rel="noopener noreferrer"')
+        self.assertNotContains(response, 'GitHub で開く</a>')  # ボタンは置かない（番号がリンク）
 
     def test_body_is_cleaned(self):
         self.data['issues'][0]['bodyHTML'] = '<p>本文</p><script>alert(1)</script>'
@@ -386,6 +424,12 @@ class ProjectViewTests(ProjectBoardTestCase):
         self.assertContains(response, 'サンプルサイト')
         self.assertContains(response, '公開する Web サイト')
 
+    def test_no_board_button_anywhere(self):
+        """GitHub のボードへのボタンは、どの画面にも置かない。"""
+        for name in ('home', 'issue_list', 'project_list', 'wbs', 'gantt'):
+            response = self.client.get(reverse('welfare_activity:' + name))
+            self.assertNotContains(response, PROJECT['url'], msg_prefix=name)
+
     def test_project_detail_lists_its_issues(self):
         response = self.client.get(reverse('welfare_activity:project_detail', args=['opt-site']))
         self.assertContains(response, 'ログイン画面を作る')
@@ -399,6 +443,15 @@ class ProjectViewTests(ProjectBoardTestCase):
     def test_nav_has_projects(self):
         home = self.client.get(reverse('welfare_activity:home'))
         self.assertContains(home, 'href="{}"'.format(reverse('welfare_activity:project_list')))
+
+    def test_nav_order(self):
+        """ナビは 活動ページ・プロジェクト・チケット・PR・WBS・ガントチャート の順。"""
+        self.data['pulls'] = []
+        nav = self.client.get(reverse('welfare_activity:home')).content.decode()
+        nav = nav[nav.index('<nav class="main">'):nav.index('</nav>')]
+        names = ['home', 'project_list', 'issue_list', 'pull_list', 'wbs', 'gantt']
+        places = [nav.index('href="{}"'.format(reverse('welfare_activity:' + n))) for n in names]
+        self.assertEqual(places, sorted(places))
 
 
 class NoProjectViewTests(BoardTestCase):
@@ -462,10 +515,10 @@ class HomeTests(ProjectBoardTestCase):
         self.assertEqual(response.context['closed_count'], 1)
         self.assertEqual(response.context['total_count'], 3)
 
-    def test_links_to_the_tracker_and_github(self):
+    def test_links_to_the_tracker_but_not_to_github(self):
         response = self.get()
         self.assertContains(response, reverse('welfare_activity:issue_list'))
-        self.assertContains(response, '/issues/new/choose')
+        self.assertNotContains(response, '/issues/new/choose')
 
     def test_due_soon_lists_open_issues_by_due_date(self):
         today = timezone.localdate()
@@ -516,6 +569,126 @@ class HomeTests(ProjectBoardTestCase):
         response = self.client.get(reverse('welfare_activity:issue_list'))
         self.assertContains(response, '<title>チケット | {}</title>'.format(content.NAME), html=True)
         self.assertContains(response, reverse('welfare_activity:home'))
+
+
+class PullTicketsTests(PullBoardTestCase):
+    """PR を読んで、状態とチケットとのつながりを作る。"""
+
+    def test_status_of_each_pull(self):
+        now = timezone.now()
+        self.data['pulls'] = [
+            pull(1, 'a', draft=True), pull(2, 'b'), pull(3, 'c', review='REVIEW_REQUIRED'),
+            pull(4, 'd', review='CHANGES_REQUESTED'), pull(5, 'e', review='APPROVED'),
+            pull(6, 'f', state='MERGED', merged=now), pull(7, 'g', state='CLOSED'),
+        ]
+        board = tickets.load()
+        self.assertTrue(board.has_pulls)
+        self.assertEqual([p.status for p in board.pulls],
+                         ['作業中', 'レビュー待ち', 'レビュー待ち', '修正中', '承認済み', 'マージ済み', '閉じた'])
+
+    def test_pull_is_linked_to_the_tickets_it_closes(self):
+        self.data['pulls'] = [pull(10, 'a', closes=[1, 3, 999], other_repo=[2])]
+        board = tickets.load()
+        self.assertEqual(board.pull(10).closes_numbers, [1, 3, 999])  # 読んだ範囲の外の番号も持つ
+        self.assertEqual([t.number for t in board.pull(10).closes], [1, 3])
+        self.assertEqual([p.number for p in board.ticket(1).pulls], [10])
+        self.assertEqual(board.ticket(2).pulls, [])                     # ほかのリポジトリの #2 は別物
+
+    def test_no_pulls_when_they_cannot_be_read(self):
+        self.data['pulls'] = None
+        board = tickets.load()
+        self.assertFalse(board.has_pulls)
+        self.assertEqual(board.pulls, [])
+
+    def test_old_cache_without_pulls(self):
+        del self.data['pulls']
+        self.assertFalse(tickets.load().has_pulls)
+
+
+class PullViewTests(PullBoardTestCase):
+    def test_list_shows_open_pulls_by_default(self):
+        response = self.client.get(reverse('welfare_activity:pull_list'))
+        self.assertEqual([p.number for p in response.context['pulls']], [10])
+        self.assertContains(response, '作業中')
+
+    def test_list_filters_by_state(self):
+        url = reverse('welfare_activity:pull_list')
+        numbers = {state: [p.number for p in self.client.get(url, {'state': state}).context['pulls']]
+                   for state in ('merged', 'closed', 'all', 'nope')}
+        self.assertEqual(numbers, {'merged': [11], 'closed': [12], 'all': [10, 11, 12], 'nope': [10]})
+
+    def test_each_number_opens_the_pull_on_github(self):
+        response = self.client.get(reverse('welfare_activity:pull_list'), {'state': 'all'})
+        for number in (10, 11, 12):
+            self.assertContains(response, '<td class="num" data-label="#"><a href="https://github.com/funITclub/wg-x/pull/{}" '
+                                          'target="_blank" rel="noopener noreferrer"'.format(number))
+            self.assertContains(response, 'href="{}"'.format(reverse('welfare_activity:pull_detail', args=[number])))
+        self.assertNotContains(response, 'href="https://github.com/funITclub/wg-x/pulls"')
+
+    def test_list_links_the_tickets(self):
+        response = self.client.get(reverse('welfare_activity:pull_list'))
+        self.assertContains(response, 'href="{}"'.format(reverse('welfare_activity:issue_detail', args=[1])))
+
+    def test_detail(self):
+        self.data['pulls'][0]['bodyHTML'] = '<p>本文</p><script>alert(1)</script>'
+        response = self.client.get(reverse('welfare_activity:pull_detail', args=[10]))
+        self.assertContains(response, 'ログイン画面の下書き')
+        self.assertContains(response, '#1 ログイン画面を作る')
+        self.assertContains(response, '3 ファイル（+40 行 −5 行）')
+        self.assertContains(response, '<h1>PR <a href="https://github.com/funITclub/wg-x/pull/10" '
+                                      'target="_blank" rel="noopener noreferrer"')
+        self.assertNotContains(response, 'GitHub で開く</a>')  # ボタンは置かない（番号がリンク）
+        self.assertNotContains(response, 'alert(1)')
+
+    def test_unknown_pull_is_404(self):
+        response = self.client.get(reverse('welfare_activity:pull_detail', args=[999]))
+        self.assertEqual(response.status_code, 404)
+
+    def test_numbers_are_shared_between_issues_and_pulls(self):
+        response = self.client.get(reverse('welfare_activity:issue_detail', args=[10]))
+        self.assertRedirects(response, reverse('welfare_activity:pull_detail', args=[10]))
+        response = self.client.get(reverse('welfare_activity:pull_detail', args=[1]))
+        self.assertRedirects(response, reverse('welfare_activity:issue_detail', args=[1]))
+
+    def test_issue_detail_shows_its_pulls(self):
+        response = self.client.get(reverse('welfare_activity:issue_detail', args=[1]))
+        self.assertContains(response, 'このチケットを閉じる PR')
+        self.assertContains(response, 'href="{}"'.format(reverse('welfare_activity:pull_detail', args=[10])))
+
+    def test_issue_without_pulls_has_no_section(self):
+        response = self.client.get(reverse('welfare_activity:issue_detail', args=[3]))
+        self.assertNotContains(response, 'このチケットを閉じる PR')
+
+    def test_nav_has_pulls(self):
+        home = self.client.get(reverse('welfare_activity:home'))
+        self.assertContains(home, 'href="{}"'.format(reverse('welfare_activity:pull_list')))
+
+    def test_home_counts_pulls_and_shows_merges(self):
+        response = self.client.get(reverse('welfare_activity:home'))
+        self.assertEqual(response.context['pull_open_count'], 1)
+        self.assertEqual(response.context['pull_merged_count'], 1)
+        recent = response.context['recent']
+        self.assertEqual((recent[0]['kind'], recent[0]['item'].number), ('pull', 11))  # 1 分前のマージがいちばん新しい
+        self.assertEqual(len(recent), 4)  # チケット 3 件とマージ 1 件
+        self.assertContains(response, 'PR #11 リンクを直す')
+
+
+class NoPullViewTests(BoardTestCase):
+    """PR を読めない WG（App に PR の読み取りが無い）。チケットはそのまま出す。"""
+
+    def test_nav_hides_pulls(self):
+        home = self.client.get(reverse('welfare_activity:home'))
+        self.assertNotContains(home, 'href="{}"'.format(reverse('welfare_activity:pull_list')))
+        self.assertEqual(home.context['open_count'], 2)
+
+    def test_list_says_it_cannot_read(self):
+        response = self.client.get(reverse('welfare_activity:pull_list'))
+        self.assertContains(response, 'いま GitHub から PR を読めません')
+
+    def test_detail_is_not_404(self):
+        response = self.client.get(reverse('welfare_activity:pull_detail', args=[999]))
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'いま GitHub から PR を読めません')
 
 
 class NoProjectHomeTests(BoardTestCase):
@@ -581,14 +754,35 @@ class GitHubTokenTests(SimpleTestCase):
 
     @override_settings(GITHUB_APP_ID='', GITHUB_APP_PRIVATE_KEY='')
     def test_personal_token_for_development(self):
-        page = {'repository': {'issues': {
-            'nodes': [issue(1, 'a')], 'pageInfo': {'hasNextPage': False, 'endCursor': None}}}}
+        done = {'hasNextPage': False, 'endCursor': None}
+        page = {'repository': {
+            'issues': {'nodes': [issue(1, 'a')], 'pageInfo': done},
+            'pullRequests': {'nodes': [pull(2, 'b')], 'pageInfo': done}}}
         with mock.patch.dict('os.environ', {'GITHUB_TOKEN': 'dev'}), \
                 mock.patch.object(github, '_graphql', return_value=page) as graphql:
             data = github.fetch('wg-x')
         self.assertEqual(graphql.call_args.args[0], 'dev')
-        self.assertFalse(graphql.call_args.args[2]['withProject'])
+        self.assertFalse(graphql.call_args_list[0].args[2]['withProject'])
+        self.assertEqual(graphql.call_args_list[1].args[1], github.PULLS_QUERY)
         self.assertEqual(len(data['issues']), 1)
+        self.assertEqual(len(data['pulls']), 1)
+
+    @override_settings(GITHUB_APP_ID='', GITHUB_APP_PRIVATE_KEY='')
+    def test_pulls_failing_does_not_hide_the_tickets(self):
+        done = {'hasNextPage': False, 'endCursor': None}
+        page = {'repository': {'issues': {'nodes': [issue(1, 'a')], 'pageInfo': done}}}
+
+        def graphql(token, query, variables):
+            if query == github.PULLS_QUERY:
+                raise github.GitHubError('Resource not accessible by integration')
+            return page
+
+        with mock.patch.dict('os.environ', {'GITHUB_TOKEN': 'dev'}), \
+                mock.patch.object(github, '_graphql', side_effect=graphql), \
+                self.assertLogs(github.logger, 'WARNING'):
+            data = github.fetch('wg-x')
+        self.assertEqual(len(data['issues']), 1)
+        self.assertIsNone(data['pulls'])
 
     @override_settings(GITHUB_APP_ID='1', GITHUB_APP_PRIVATE_KEY='key')
     def test_app_token_is_narrowed_to_the_repository(self):
@@ -601,11 +795,27 @@ class GitHubTokenTests(SimpleTestCase):
         fake_jwt = mock.Mock(encode=mock.Mock(return_value='jwt'))
         with mock.patch.object(github, '_call', side_effect=call), \
                 mock.patch.dict('sys.modules', {'jwt': fake_jwt}):
-            self.assertEqual(github._token('wg-x', with_project=False), 't')
+            self.assertEqual(github._token('wg-x', with_project=False), ('t', False))
             github._token('wg-x', with_project=True)
         self.assertEqual(calls[1][2], {'repositories': ['wg-x'], 'permissions': {'issues': 'read'}})
         self.assertEqual(calls[3][2]['permissions'],
                          {'issues': 'read', 'organization_projects': 'read'})
+
+    @override_settings(GITHUB_APP_ID='1', GITHUB_APP_PRIVATE_KEY='key')
+    def test_app_token_asks_for_pulls_only_when_the_app_has_them(self):
+        calls = []
+
+        def call(method, url, header, body=None):
+            calls.append(body)
+            if method == 'GET':
+                return 200, {'id': 5, 'permissions': {'issues': 'read', 'pull_requests': 'read'}}
+            return 201, {'token': 't'}
+
+        fake_jwt = mock.Mock(encode=mock.Mock(return_value='jwt'))
+        with mock.patch.object(github, '_call', side_effect=call), \
+                mock.patch.dict('sys.modules', {'jwt': fake_jwt}):
+            self.assertEqual(github._token('wg-x', with_project=False), ('t', True))
+        self.assertEqual(calls[1]['permissions'], {'issues': 'read', 'pull_requests': 'read'})
 
 
 class WbsTests(BoardTestCase):

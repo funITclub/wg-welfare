@@ -4,7 +4,9 @@
 #   トラッカー   … ラベル（bug → バグ、enhancement → 機能、question → サポート）
 #   ステータスなど … content.GITHUB_PROJECT の Project の項目（ステータス・優先度・開始日・
 #                  期日・進捗率・プロジェクト）。Project が無ければ Issue の Open/Closed だけ
-# 担当者と書いた人は出さない（GitHub のユーザー名を公開のページに出さないため）。
+# PR も読んで出す（作業中・レビュー待ち・マージ済みなど）。PR に「Closes #12」と書いてあれば、
+# そのチケットにつなげる。
+# 担当者と書いた人・レビューした人は出さない（GitHub のユーザー名を公開のページに出さないため）。
 #
 # 読んだものは 5 分キャッシュする。読み直しに失敗したら、とっておいた最後の分を出す。
 
@@ -41,6 +43,16 @@ STATUS_CSS = {'新規': 'new', '進行中': 'in_progress', '解決': 'resolved',
               'フィードバック': 'feedback', '終了': 'closed', '却下': 'rejected'}
 PRIORITY_CSS = {'低め': 'low', '通常': 'normal', '高め': 'high', '急いで': 'urgent'}
 
+# PR の状態（表示, CSS）。並びは一覧の絞り込みの順
+PULL_DRAFT = '作業中'
+PULL_REVIEW = 'レビュー待ち'
+PULL_CHANGES = '修正中'
+PULL_APPROVED = '承認済み'
+PULL_MERGED = 'マージ済み'
+PULL_CLOSED = '閉じた'
+PULL_STATUS_CSS = {PULL_DRAFT: 'in_progress', PULL_REVIEW: 'feedback', PULL_CHANGES: 'new',
+                   PULL_APPROVED: 'resolved', PULL_MERGED: 'merged', PULL_CLOSED: 'closed'}
+
 # Project の項目の名前
 F_STATUS = ('ステータス', 'Status')
 F_PRIORITY = '優先度'
@@ -70,6 +82,7 @@ class Ticket:
     group_name: str = ''
     parent_number: int = None             # 親の Issue（sub-issue のとき）。WBS の階層に使う
     children: list = field(default_factory=list, compare=False, repr=False)  # 親子が輪でも比べ・表示で止まらない
+    pulls: list = field(default_factory=list, compare=False, repr=False)     # このチケットを閉じる PR
 
     @property
     def is_open(self):
@@ -122,6 +135,70 @@ class Ticket:
 
 
 @dataclass
+class PullRequest:
+    """PR 1 件。書いた人・レビューした人は持たない。"""
+
+    number: int
+    title: str
+    url: str
+    body_html: str
+    state: str                    # OPEN・CLOSED・MERGED（GitHub の値）
+    is_draft: bool
+    review_decision: str          # APPROVED・CHANGES_REQUESTED・REVIEW_REQUIRED・''（GitHub の値）
+    created_at: datetime.datetime
+    updated_at: datetime.datetime
+    merged_at: datetime.datetime = None
+    closed_at: datetime.datetime = None
+    changed_files: int = 0
+    additions: int = 0
+    deletions: int = 0
+    comment_count: int = 0
+    closes_numbers: list = field(default_factory=list)   # Closes #n と書いたこのリポジトリの Issue
+    closes: list = field(default_factory=list, compare=False, repr=False)  # そのチケット（読めた分）
+
+    @property
+    def is_open(self):
+        return self.state == 'OPEN'
+
+    @property
+    def is_merged(self):
+        return self.state == 'MERGED'
+
+    @property
+    def status(self):
+        if self.is_merged:
+            return PULL_MERGED
+        if not self.is_open:
+            return PULL_CLOSED
+        if self.is_draft:
+            return PULL_DRAFT
+        if self.review_decision == 'CHANGES_REQUESTED':
+            return PULL_CHANGES
+        if self.review_decision == 'APPROVED':
+            return PULL_APPROVED
+        return PULL_REVIEW
+
+    @property
+    def status_css(self):
+        return PULL_STATUS_CSS[self.status]
+
+    @cached_property
+    def _clean_body(self):
+        return body.clean(self.body_html)
+
+    @property
+    def body(self):
+        return self._clean_body[0]
+
+    @property
+    def body_had_images(self):
+        return self._clean_body[1]
+
+    def get_absolute_url(self):
+        return reverse('welfare_activity:pull_detail', args=[self.number])
+
+
+@dataclass
 class Group:
     """Project の項目「プロジェクト」の選択肢 1 つ（Redmine のプロジェクトにあたる）。"""
 
@@ -154,22 +231,15 @@ class Board:
     tickets: list = field(default_factory=list)
     groups: list = field(default_factory=list)
     has_project: bool = False
-    project_url: str = ''
     fetched_at: datetime.datetime = None
     status_order: list = field(default_factory=lambda: list(STATUSES))
     priority_order: list = field(default_factory=lambda: list(PRIORITIES))
+    pulls: list = field(default_factory=list)
+    has_pulls: bool = False        # PR を読めたか（App に PR の読み取りが無ければ偽）
 
     @property
     def has_data(self):
         return self.state in ('ok', 'stale')
-
-    @property
-    def repo_url(self):
-        return f'https://github.com/{github.owner()}/{content.GITHUB_REPO}'
-
-    @property
-    def new_issue_url(self):
-        return f'{self.repo_url}/issues/new/choose'
 
     @property
     def open_tickets(self):
@@ -177,6 +247,9 @@ class Board:
 
     def ticket(self, number):
         return next((t for t in self.tickets if t.number == number), None)
+
+    def pull(self, number):
+        return next((p for p in self.pulls if p.number == number), None)
 
     def group(self, group_id):
         return next((g for g in self.groups if g.id == group_id), None)
@@ -270,7 +343,6 @@ def build(data, state, fetched_at=None):
     number = content.GITHUB_PROJECT
     if project:
         board.has_project = True
-        board.project_url = project.get('url', '')
         board.status_order = [o['name'] for o in _options(project, F_STATUS)] or board.status_order
         board.priority_order = [o['name'] for o in _options(project, F_PRIORITY)] or board.priority_order
         board.groups = [Group(o['id'], o['name'], o.get('description') or '')
@@ -309,6 +381,36 @@ def build(data, state, fetched_at=None):
         parent = by_number.get(ticket.parent_number)
         if parent is not None and parent is not ticket:
             parent.children.append(ticket)
+
+    if data.get('pulls') is not None:  # 古いキャッシュ（PR を読む前の版）には pulls が無い
+        board.has_pulls = True
+        for node in data['pulls']:
+            closes = sorted({ref['number'] for ref in node['closingIssuesReferences']['nodes']
+                             if (ref.get('repository') or {}).get('name') == content.GITHUB_REPO})
+            pull = PullRequest(
+                number=node['number'],
+                title=node['title'],
+                url=node['url'],
+                body_html=node.get('bodyHTML') or '',
+                state=node['state'],
+                is_draft=bool(node.get('isDraft')),
+                review_decision=node.get('reviewDecision') or '',
+                created_at=_datetime(node['createdAt']),
+                updated_at=_datetime(node['updatedAt']),
+                merged_at=_datetime(node.get('mergedAt')),
+                closed_at=_datetime(node.get('closedAt')),
+                changed_files=node.get('changedFiles') or 0,
+                additions=node.get('additions') or 0,
+                deletions=node.get('deletions') or 0,
+                comment_count=node['comments']['totalCount'],
+                closes_numbers=closes,
+            )
+            board.pulls.append(pull)
+            for number in closes:
+                ticket = by_number.get(number)
+                if ticket is not None:
+                    pull.closes.append(ticket)
+                    ticket.pulls.append(pull)
 
     # 選択肢に無い値（Project から消した選択肢など）も、並べ替えで落ちないよう末尾に足す
     for ticket in board.tickets:

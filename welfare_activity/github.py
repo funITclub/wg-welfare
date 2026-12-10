@@ -1,18 +1,24 @@
-# GitHub から WG のチケット（Issue と Projects の項目）を読む。書き込みはしない。
+# GitHub から WG のチケット（Issue と Projects の項目）と PR を読む。書き込みはしない。
 #
 # 鍵は次の順に探す。
 #   本番（homepage の中）… GitHub App（GITHUB_APP_ID / GITHUB_APP_PRIVATE_KEY）。
 #                          トークンは、この WG のリポジトリの読み取りだけに絞って毎回取る
 #   手元の開発          … 環境変数 GITHUB_TOKEN（GITHUB_TOKEN=$(gh auth token) で起動する）
 # どちらも無ければ NotConfigured。活動ページは「GitHub に繋がっていません」と出して動く。
+#
+# PR は App に「Pull requests: Read-only」があるときだけ権限を求める。PR を読めなくても
+# チケットは出す（pulls が None になり、PR の画面は「読めません」と出す）。
 
 import json
+import logging
 import os
 import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from django.conf import settings
+
+logger = logging.getLogger(__name__)
 
 API = 'https://api.github.com'
 HEADERS = {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'}
@@ -48,6 +54,25 @@ query($owner: String!, $name: String!, $cursor: String, $withProject: Boolean!) 
             }
           }
         }
+      }
+    }
+  }
+}
+'''
+
+# PR。書いた人・レビューした人・コメントの本文は読まない（公開のページに出さないため）
+PULLS_QUERY = '''
+query($owner: String!, $name: String!, $cursor: String) {
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 100, after: $cursor, states: [OPEN, CLOSED, MERGED],
+                 orderBy: {field: UPDATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        number title url bodyHTML state isDraft reviewDecision
+        createdAt updatedAt closedAt mergedAt
+        changedFiles additions deletions
+        comments { totalCount }
+        closingIssuesReferences(first: 20) { nodes { number repository { name } } }
       }
     }
   }
@@ -98,7 +123,11 @@ def _call(method, url, token_header, body=None):
 
 
 def _app_token(repo, with_project):
-    """GitHub App のトークン。この WG のリポジトリの Issues（と org の Projects）の読み取りだけに絞る。"""
+    """GitHub App のトークン。この WG のリポジトリの Issues（と PR・org の Projects）の読み取りだけに絞る。
+
+    (トークン, PR の読み取りを求めたか) を返す。App に PR の権限が無ければ求めない
+    （無い権限を求めるとトークンごと断られ、チケットも読めなくなるため）。
+    """
     import jwt  # 本番（homepage）にだけある。手元では GITHUB_TOKEN を使うので要らない
 
     now = int(time.time())
@@ -109,20 +138,24 @@ def _app_token(repo, with_project):
     if status != 200:
         raise GitHubError(f'GitHub App が org に入っていません（{status}）')
     permissions = {'issues': 'read'}
+    with_pulls = bool((body.get('permissions') or {}).get('pull_requests'))
+    if with_pulls:
+        permissions['pull_requests'] = 'read'
     if with_project:
         permissions['organization_projects'] = 'read'
     status, body = _call('POST', f'{API}/app/installations/{body["id"]}/access_tokens', header,
                          {'repositories': [repo], 'permissions': permissions})
     if status != 201:
         raise GitHubError(f'GitHub App のトークンを受け取れませんでした（{status}）')
-    return body['token']
+    return body['token'], with_pulls
 
 
 def _token(repo, with_project):
+    """(トークン, PR の読み取りを求めたか)。手元の GITHUB_TOKEN は利用者の権限なので、PR も読める。"""
     if getattr(settings, 'GITHUB_APP_ID', '') and getattr(settings, 'GITHUB_APP_PRIVATE_KEY', ''):
         return _app_token(repo, with_project)
     if os.environ.get('GITHUB_TOKEN'):
-        return os.environ['GITHUB_TOKEN']
+        return os.environ['GITHUB_TOKEN'], True
     raise NotConfigured('GitHub の鍵がありません')
 
 
@@ -135,25 +168,39 @@ def _graphql(token, query, variables):
     return body['data']
 
 
-def fetch(repo, project_number=None):
-    """リポジトリの Issue（PR は含まない）と、Project の項目の定義を読む。
-
-    返すのは GitHub の応答をほぼそのまま並べたもの（tickets.build が読む）。
-    キャッシュに入れるので、JSON にできる形だけにする。
-    """
-    with_project = project_number is not None
-    token = _token(repo, with_project)
-    issues, cursor = [], None
+def _pages(token, query, repo, key, variables=None):
+    """リポジトリの issues / pullRequests を、新しく更新された順に MAX_PAGES ページまで読む。"""
+    nodes, cursor = [], None
     for _ in range(MAX_PAGES):
-        data = _graphql(token, ISSUES_QUERY, {
-            'owner': owner(), 'name': repo, 'cursor': cursor, 'withProject': with_project})
+        data = _graphql(token, query, {
+            'owner': owner(), 'name': repo, 'cursor': cursor, **(variables or {})})
         if not data.get('repository'):
             raise GitHubError(f'リポジトリ {owner()}/{repo} が見えません')
-        page = data['repository']['issues']
-        issues.extend(page['nodes'])
+        page = data['repository'][key]
+        nodes.extend(page['nodes'])
         if not page['pageInfo']['hasNextPage']:
             break
         cursor = page['pageInfo']['endCursor']
+    return nodes
+
+
+def fetch(repo, project_number=None):
+    """リポジトリの Issue（PR は含まない）・PR と、Project の項目の定義を読む。
+
+    返すのは GitHub の応答をほぼそのまま並べたもの（tickets.build が読む）。
+    キャッシュに入れるので、JSON にできる形だけにする。
+    PR を読めなかったとき（App に権限が無い・PR だけ失敗した）は pulls を None にする。
+    """
+    with_project = project_number is not None
+    token, with_pulls = _token(repo, with_project)
+    issues = _pages(token, ISSUES_QUERY, repo, 'issues', {'withProject': with_project})
+
+    pulls = None
+    if with_pulls:
+        try:
+            pulls = _pages(token, PULLS_QUERY, repo, 'pullRequests')
+        except GitHubError as e:
+            logger.warning('活動ページの PR を GitHub から読めませんでした: %s', e)
 
     project = None
     if with_project:
@@ -161,4 +208,4 @@ def fetch(repo, project_number=None):
         project = (data.get('organization') or {}).get('projectV2')
         if not project:
             raise GitHubError(f'Project {project_number} が見えません')
-    return {'issues': issues, 'project': project}
+    return {'issues': issues, 'pulls': pulls, 'project': project}

@@ -3,11 +3,6 @@
 {% block content %}
 <h1>ガントチャート</h1>
 
-{% if board.project_url %}
-<div class="toolbar">
-    <a class="btn" href="{{ board.project_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub のボード（別タブで開きます）">GitHub のボード</a>
-</div>
-{% endif %}
 <p class="note">開始日〜期日のあるチケットを並べています。日付は GitHub のボードで入れます（このページは読むだけ）。</p>
 
 {% if rows %}

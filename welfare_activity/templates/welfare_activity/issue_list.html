@@ -3,10 +3,6 @@
 {% block content %}
 <h1>チケット</h1>
 
-<div class="toolbar">
-    <a class="btn primary" href="{{ board.new_issue_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub で新しいチケット（別タブで開きます）">GitHub で新しいチケット</a>
-    {% if board.project_url %}<a class="btn" href="{{ board.project_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub のボード（別タブで開きます）">GitHub のボード</a>{% endif %}
-</div>
 <p class="note">チケットは WG のメンバーが GitHub で書きます（このページは読むだけ）。題名と本文は一般公開されます。</p>
 
 <form class="filters" method="get">
@@ -42,7 +38,7 @@
     <tbody>
     {% for issue in issues %}
         <tr {% if not issue.is_open %}class="closed-row"{% endif %}>
-            <td class="num" data-label="#"><a href="{{ issue.get_absolute_url }}">{{ issue.number }}</a></td>
+            <td class="num" data-label="#"><a href="{{ issue.url }}" target="_blank" rel="noopener noreferrer" title="GitHub で開く" aria-label="チケット #{{ issue.number }} を GitHub で開く（別タブで開きます）">{{ issue.number }}</a></td>
             <td class="nowrap" data-label="トラッカー">{{ issue.tracker_label }}</td>
             <td class="nowrap" data-label="ステータス"><span class="badge s-{{ issue.status_css }}">{{ issue.status }}</span></td>
             {% if board.has_project %}<td class="nowrap p-{{ issue.priority_css }}" data-label="優先度">{{ issue.priority|default:"—" }}</td>{% endif %}
