@@ -289,8 +289,15 @@ class IssueListTests(BoardTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertTemplateUsed(response, 'welfare_activity/issue_list.html')
 
-    def test_open_issues_only_by_default(self):
+    def test_all_issues_by_default(self):
+        """既定はすべて（完了したものも出す）。"""
         response = self.get()
+        self.assertContains(response, 'ログイン画面を作る')
+        self.assertContains(response, '古いリンクを直す')
+        self.assertEqual(response.context['filter_form']['state'].value(), 'all')
+
+    def test_open_state_shows_open_issues_only(self):
+        response = self.get(state='open')
         self.assertContains(response, 'ログイン画面を作る')
         self.assertNotContains(response, '古いリンクを直す')
 
@@ -606,16 +613,18 @@ class PullTicketsTests(PullBoardTestCase):
 
 
 class PullViewTests(PullBoardTestCase):
-    def test_list_shows_open_pulls_by_default(self):
+    def test_list_shows_all_pulls_by_default(self):
         response = self.client.get(reverse('welfare_activity:pull_list'))
-        self.assertEqual([p.number for p in response.context['pulls']], [10])
+        self.assertEqual([p.number for p in response.context['pulls']], [10, 11, 12])
+        self.assertEqual(response.context['state'], 'all')
         self.assertContains(response, '作業中')
 
     def test_list_filters_by_state(self):
         url = reverse('welfare_activity:pull_list')
         numbers = {state: [p.number for p in self.client.get(url, {'state': state}).context['pulls']]
-                   for state in ('merged', 'closed', 'all', 'nope')}
-        self.assertEqual(numbers, {'merged': [11], 'closed': [12], 'all': [10, 11, 12], 'nope': [10]})
+                   for state in ('open', 'merged', 'closed', 'all', 'nope')}
+        self.assertEqual(numbers, {'open': [10], 'merged': [11], 'closed': [12],
+                                   'all': [10, 11, 12], 'nope': [10, 11, 12]})
 
     def test_each_number_opens_the_pull_on_github(self):
         response = self.client.get(reverse('welfare_activity:pull_list'), {'state': 'all'})

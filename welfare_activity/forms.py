@@ -10,7 +10,7 @@ def _choices(values):
 class IssueFilterForm(forms.Form):
     """一覧の絞り込み。すべて任意。選択肢は GitHub から読んだもの（board）から作る。"""
 
-    OPEN_CHOICES = [('open', '未完了'), ('closed', '完了'), ('all', 'すべて')]
+    OPEN_CHOICES = [('all', 'すべて'), ('open', '未完了'), ('closed', '完了')]
 
     state = forms.ChoiceField(label='状態', choices=OPEN_CHOICES, required=False)
     project = forms.ChoiceField(label='プロジェクト', required=False)
