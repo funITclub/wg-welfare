@@ -30,10 +30,23 @@
         {% endif %}
         <div class="toolbar">
             <a class="btn primary" href="{% url 'welfare_activity:issue_list' %}">チケット一覧</a>
-            <a class="btn" href="{{ board.new_issue_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub で新しいチケット（別タブで開きます）">GitHub で新しいチケット</a>
         </div>
         <p class="note">チケットは WG のメンバーが GitHub で書いています。</p>
     </section>
+
+    {% if board.has_pulls %}
+    <section class="card">
+        <h2>PR</h2>
+        <div class="stats">
+            <div><strong>{{ pull_open_count }}</strong><span>作業中・レビュー中</span></div>
+            <div><strong>{{ pull_merged_count }}</strong><span>マージ済み</span></div>
+        </div>
+        <div class="toolbar">
+            <a class="btn primary" href="{% url 'welfare_activity:pull_list' %}">PR 一覧</a>
+        </div>
+        <p class="note">作ったものは PR で出し、WG のメンバーがレビューしてから取り込みます。</p>
+    </section>
+    {% endif %}
 </div>
 
 {% if board.has_project %}
@@ -61,19 +74,30 @@
 {% endif %}
 
 <h2>最近の動き</h2>
-{% if recent_issues %}
+{% if recent %}
 <table class="list">
     <thead>
-        <tr><th class="nowrap">更新日</th><th>題名</th>{% if board.has_project %}<th class="nowrap">プロジェクト</th>{% endif %}<th class="nowrap">ステータス</th></tr>
+        <tr><th class="nowrap">日時</th><th>題名</th>{% if board.has_project %}<th class="nowrap">プロジェクト</th>{% endif %}<th class="nowrap">ステータス</th></tr>
     </thead>
     <tbody>
-    {% for issue in recent_issues %}
-        <tr {% if not issue.is_open %}class="closed-row"{% endif %}>
-            <td class="nowrap" data-label="更新日">{{ issue.updated_at|date:"Y-m-d H:i" }}</td>
-            <td class="subject" data-label="題名"><a href="{{ issue.get_absolute_url }}">#{{ issue.number }} {{ issue.title }}</a></td>
-            {% if board.has_project %}<td class="nowrap" data-label="プロジェクト">{{ issue.group_name|default:"—" }}</td>{% endif %}
-            <td class="nowrap" data-label="ステータス"><span class="badge s-{{ issue.status_css }}">{{ issue.status }}</span></td>
+    {% for row in recent %}
+    {% with item=row.item %}
+        {% if row.kind == 'pull' %}
+        <tr>
+            <td class="nowrap" data-label="日時">{{ row.at|date:"Y-m-d H:i" }}</td>
+            <td class="subject" data-label="題名"><a href="{{ item.get_absolute_url }}">PR #{{ item.number }} {{ item.title }}</a></td>
+            {% if board.has_project %}<td class="nowrap" data-label="プロジェクト">{% for ticket in item.closes %}{% if ticket.group_name %}{{ ticket.group_name }}{% if not forloop.last %} {% endif %}{% endif %}{% empty %}—{% endfor %}</td>{% endif %}
+            <td class="nowrap" data-label="ステータス"><span class="badge s-{{ item.status_css }}">{{ item.status }}</span></td>
         </tr>
+        {% else %}
+        <tr {% if not item.is_open %}class="closed-row"{% endif %}>
+            <td class="nowrap" data-label="日時">{{ row.at|date:"Y-m-d H:i" }}</td>
+            <td class="subject" data-label="題名"><a href="{{ item.get_absolute_url }}">#{{ item.number }} {{ item.title }}</a></td>
+            {% if board.has_project %}<td class="nowrap" data-label="プロジェクト">{{ item.group_name|default:"—" }}</td>{% endif %}
+            <td class="nowrap" data-label="ステータス"><span class="badge s-{{ item.status_css }}">{{ item.status }}</span></td>
+        </tr>
+        {% endif %}
+    {% endwith %}
     {% endfor %}
     </tbody>
 </table>

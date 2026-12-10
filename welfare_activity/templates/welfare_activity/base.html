@@ -21,6 +21,7 @@
             --resolved: #3C9A5F;
             --feedback: #B5761A;
             --closed: #777777;
+            --merged: #7A55B3;
             --urgent: #C9302C;
             --high: #D9822B;
         }
@@ -97,6 +98,7 @@
         .s-resolved { background: var(--resolved); }
         .s-feedback { background: var(--feedback); }
         .s-closed, .s-rejected, .s-other { background: var(--closed); }
+        .s-merged { background: var(--merged); }
         .p-urgent { color: var(--urgent); font-weight: bold; }
         .p-high { color: var(--high); font-weight: bold; }
         .p-low { color: var(--muted); }
@@ -199,8 +201,9 @@
 <nav class="main">
     <a href="{% url 'welfare_activity:home' %}" {% if section == 'home' %}class="is-current"{% endif %}>活動ページ</a>
     {% if wg.slides_title %}<a href="{% url 'welfare_activity:slides' %}" target="_blank" rel="noopener noreferrer" aria-label="構想資料（別タブで開きます）">構想資料</a>{% endif %}
-    <a href="{% url 'welfare_activity:issue_list' %}" {% if section == 'issues' %}class="is-current"{% endif %}>チケット</a>
     {% if board.has_project %}<a href="{% url 'welfare_activity:project_list' %}" {% if section == 'projects' %}class="is-current"{% endif %}>プロジェクト</a>{% endif %}
+    <a href="{% url 'welfare_activity:issue_list' %}" {% if section == 'issues' %}class="is-current"{% endif %}>チケット</a>
+    {% if board.has_pulls %}<a href="{% url 'welfare_activity:pull_list' %}" {% if section == 'pulls' %}class="is-current"{% endif %}>PR</a>{% endif %}
     {% if board %}<a href="{% url 'welfare_activity:wbs' %}" {% if section == 'wbs' %}class="is-current"{% endif %}>WBS</a>{% endif %}
     {% if board.has_project %}<a href="{% url 'welfare_activity:gantt' %}" {% if section == 'gantt' %}class="is-current"{% endif %}>ガントチャート</a>{% endif %}
 </nav>

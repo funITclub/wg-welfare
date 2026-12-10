@@ -3,11 +3,6 @@
 {% block content %}
 <h1>WBS</h1>
 
-{% if board.project_url %}
-<div class="toolbar">
-    <a class="btn" href="{{ board.project_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub のボード（別タブで開きます）">GitHub のボード</a>
-</div>
-{% endif %}
 <p class="note">チケットを親子（GitHub の sub-issue）の階層で並べています。親には、子のチケットがいくつ終わったかを出します。</p>
 
 {% if rows %}

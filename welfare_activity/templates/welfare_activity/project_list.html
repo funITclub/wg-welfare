@@ -3,10 +3,7 @@
 {% block content %}
 <h1>プロジェクト</h1>
 
-{% if board.project_url %}
-<div class="toolbar">
-    <a class="btn" href="{{ board.project_url }}" target="_blank" rel="noopener noreferrer" aria-label="GitHub のボード（別タブで開きます）">GitHub のボード</a>
-</div>
+{% if board.has_project %}
 <p class="note">プロジェクトは、GitHub のボードの項目「プロジェクト」の選択肢です。</p>
 {% endif %}
 

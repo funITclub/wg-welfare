@@ -2,6 +2,7 @@ import datetime
 
 from django.contrib.auth.decorators import login_not_required
 from django.http import Http404
+from django.shortcuts import redirect
 from django.utils import timezone
 from django.utils.decorators import method_decorator
 from django.views import generic
@@ -12,7 +13,7 @@ from .forms import IssueFilterForm
 
 # 本番（homepage の中）は既定で全画面がログイン必須。活動ページは活動の様子を外にも
 # 見せるため、全画面を公開にする（各ビューの login_not_required）。書き込む画面は無い。
-# チケットは会員が GitHub で直接書き、ここはそれを読んで出すだけ（tickets.py）。
+# チケットと PR は会員が GitHub で直接書き、ここはそれを読んで出すだけ（tickets.py）。
 
 # 並べ替えのキー → 並べる値。None（期日の無いものなど）は昇順でも降順でも後ろに回す
 SORTABLE = {
@@ -29,6 +30,13 @@ DEFAULT_SORT = '-updated_at'
 
 # 期日がこの日数以内のチケットを、トップの「期日が近いチケット」に出す
 DUE_SOON_DAYS = 14
+
+# トップの「最近の動き」に出す件数（チケットの更新と PR のマージを合わせて）
+RECENT_COUNT = 5
+
+# PR 一覧の絞り込み（値, 表示）。既定は作業中のもの
+PULL_STATES = [('open', '作業中・レビュー中'), ('merged', 'マージ済み'), ('closed', 'マージせず閉じた'),
+               ('all', 'すべて')]
 
 
 class PageMixin:
@@ -72,6 +80,11 @@ class HomeView(BoardMixin, generic.TemplateView):
         total = len(board.tickets)
         due_soon = [t for t in open_tickets if t.due_date
                     and t.due_date <= today + datetime.timedelta(days=DUE_SOON_DAYS)]
+        recent_issues = sorted(board.tickets, key=lambda t: t.updated_at, reverse=True)[:RECENT_COUNT]
+        # 最近の動き：チケットの更新と PR のマージを、新しい順に混ぜる
+        recent = [{'kind': 'issue', 'at': t.updated_at, 'item': t} for t in recent_issues]
+        recent += [{'kind': 'pull', 'at': p.merged_at, 'item': p} for p in board.pulls if p.merged_at]
+        recent.sort(key=lambda r: r['at'], reverse=True)
         context.update({
             'today': today,
             'total_count': total,
@@ -79,7 +92,10 @@ class HomeView(BoardMixin, generic.TemplateView):
             'closed_count': total - len(open_tickets),
             'due_soon': sorted(due_soon, key=lambda t: (t.due_date, t.number))[:10],
             'due_soon_days': DUE_SOON_DAYS,
-            'recent_issues': sorted(board.tickets, key=lambda t: t.updated_at, reverse=True)[:5],
+            'recent_issues': recent_issues,
+            'recent': recent[:RECENT_COUNT],
+            'pull_open_count': sum(p.is_open for p in board.pulls),
+            'pull_merged_count': sum(p.is_merged for p in board.pulls),
             'projects': board.groups,
         })
         return context
@@ -158,6 +174,13 @@ class IssueDetailView(BoardMixin, generic.TemplateView):
     template_name = 'welfare_activity/issue_detail.html'
     section = 'issues'
 
+    def get(self, request, *args, **kwargs):
+        # Issue と PR は同じ番号の並び。PR の番号なら PR の画面へ送る
+        board = self.get_board()
+        if board.ticket(kwargs['number']) is None and board.pull(kwargs['number']) is not None:
+            return redirect('welfare_activity:pull_detail', kwargs['number'])
+        return super().get(request, *args, **kwargs)
+
     def get_context_data(self, **kwargs):
         context = super().get_context_data(**kwargs)
         board = self.get_board()
@@ -166,6 +189,60 @@ class IssueDetailView(BoardMixin, generic.TemplateView):
         if issue is None and board.has_data:
             raise Http404('そのチケットはありません')
         context['issue'] = issue
+        return context
+
+
+@method_decorator(login_not_required, name='dispatch')
+class PullListView(BoardMixin, generic.ListView):
+    """PR 一覧。状態で絞り込み、更新の新しい順に並べる。"""
+
+    template_name = 'welfare_activity/pull_list.html'
+    context_object_name = 'pulls'
+    paginate_by = 25
+    section = 'pulls'
+
+    def get_state(self):
+        state = self.request.GET.get('state', 'open')
+        return state if state in dict(PULL_STATES) else 'open'
+
+    def get_queryset(self):
+        pulls = self.get_board().pulls
+        state = self.get_state()
+        if state == 'open':
+            pulls = [p for p in pulls if p.is_open]
+        elif state == 'merged':
+            pulls = [p for p in pulls if p.is_merged]
+        elif state == 'closed':
+            pulls = [p for p in pulls if not p.is_open and not p.is_merged]
+        return sorted(pulls, key=lambda p: (p.updated_at, p.number), reverse=True)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        context['state'] = self.get_state()
+        context['states'] = PULL_STATES
+        return context
+
+
+@method_decorator(login_not_required, name='dispatch')
+class PullDetailView(BoardMixin, generic.TemplateView):
+    template_name = 'welfare_activity/pull_detail.html'
+    section = 'pulls'
+
+    def get(self, request, *args, **kwargs):
+        # チケットの番号なら、チケットの画面へ送る
+        board = self.get_board()
+        if board.pull(kwargs['number']) is None and board.ticket(kwargs['number']) is not None:
+            return redirect('welfare_activity:issue_detail', kwargs['number'])
+        return super().get(request, *args, **kwargs)
+
+    def get_context_data(self, **kwargs):
+        context = super().get_context_data(**kwargs)
+        board = self.get_board()
+        pull = board.pull(kwargs['number'])
+        # 読めていないとき（チケットか PR を読めていない）は、404 にせず「読めません」を出す
+        if pull is None and board.has_data and board.has_pulls:
+            raise Http404('その PR はありません')
+        context['pull'] = pull
         return context
 
 

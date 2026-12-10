@@ -1,0 +1,56 @@
+{% extends 'welfare_activity/base.html' %}
+{% block title %}PR | {{ wg.name }}{% endblock %}
+{% block content %}
+<h1>PR</h1>
+
+<p class="note">PR（プルリクエスト）は、作ったものを WG に取り込んでもらうための申し出です。WG のメンバーがレビューし、マージすると WG の成果に入ります。「Closes #番号」と書いた PR は、マージするとそのチケットを閉じます。</p>
+
+{% if board.has_data and not board.has_pulls %}
+<p class="notice">いま GitHub から PR を読めません。チケットはチケットの画面で見られます。</p>
+{% else %}
+<form class="filters" method="get">
+    <div class="fields">
+        <div>
+            <label for="id_state">状態</label>
+            <select name="state" id="id_state">
+                {% for value, label in states %}<option value="{{ value }}"{% if value == state %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        <div><button class="btn" type="submit">適用</button></div>
+    </div>
+</form>
+
+{% if pulls %}
+<table class="list">
+    <thead>
+        <tr><th class="num">#</th><th class="nowrap">状態</th><th>題名</th><th class="nowrap">閉じるチケット</th><th class="nowrap">変更</th><th class="nowrap">更新日</th></tr>
+    </thead>
+    <tbody>
+    {% for pull in pulls %}
+        <tr {% if not pull.is_open and not pull.is_merged %}class="closed-row"{% endif %}>
+            <td class="num" data-label="#"><a href="{{ pull.url }}" target="_blank" rel="noopener noreferrer" title="GitHub で開く" aria-label="PR #{{ pull.number }} を GitHub で開く（別タブで開きます）">{{ pull.number }}</a></td>
+            <td class="nowrap" data-label="状態"><span class="badge s-{{ pull.status_css }}">{{ pull.status }}</span></td>
+            <td class="subject" data-label="題名"><a href="{{ pull.get_absolute_url }}">{{ pull.title }}</a></td>
+            <td class="nowrap" data-label="閉じるチケット">{% for ticket in pull.closes %}<a href="{{ ticket.get_absolute_url }}">#{{ ticket.number }}</a>{% if not forloop.last %} {% endif %}{% empty %}—{% endfor %}</td>
+            <td class="nowrap" data-label="変更">{{ pull.changed_files }} ファイル（+{{ pull.additions }} −{{ pull.deletions }}）</td>
+            <td class="nowrap" data-label="更新日">{{ pull.updated_at|date:"Y-m-d H:i" }}</td>
+        </tr>
+    {% endfor %}
+    </tbody>
+</table>
+
+{% if is_paginated %}
+<p class="pager">
+    {% if page_obj.has_previous %}<a href="?state={{ state }}&amp;page={{ page_obj.previous_page_number }}">前へ</a>{% endif %}
+    {{ page_obj.number }} / {{ paginator.num_pages }} ページ（全 {{ paginator.count }} 件）
+    {% if page_obj.has_next %}<a href="?state={{ state }}&amp;page={{ page_obj.next_page_number }}">次へ</a>{% endif %}
+</p>
+{% else %}
+<p class="pager">全 {{ pulls|length }} 件</p>
+{% endif %}
+
+{% elif board.has_data %}
+<p class="empty">この状態の PR はありません。</p>
+{% endif %}
+{% endif %}
+{% endblock %}
