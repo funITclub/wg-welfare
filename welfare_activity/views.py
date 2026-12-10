@@ -34,9 +34,9 @@ DUE_SOON_DAYS = 14
 # トップの「最近の動き」に出す件数（チケットの更新と PR のマージを合わせて）
 RECENT_COUNT = 5
 
-# PR 一覧の絞り込み（値, 表示）。既定は作業中のもの
-PULL_STATES = [('open', '作業中・レビュー中'), ('merged', 'マージ済み'), ('closed', 'マージせず閉じた'),
-               ('all', 'すべて')]
+# PR 一覧の絞り込み（値, 表示）。既定はすべて（チケットの一覧と同じ）
+PULL_STATES = [('all', 'すべて'), ('open', '作業中・レビュー中'), ('merged', 'マージ済み'),
+               ('closed', 'マージせず閉じた')]
 
 
 class PageMixin:
@@ -125,7 +125,8 @@ class IssueListView(BoardMixin, generic.ListView):
 
     def get_filter_form(self):
         data = self.request.GET.copy()
-        data.setdefault('state', 'open')
+        # 既定はすべて。見るのは主に外の人で、これまでの活動（完了したもの）も見せたいため
+        data.setdefault('state', 'all')
         return IssueFilterForm(data, board=self.get_board())
 
     def get_queryset(self):
@@ -202,8 +203,8 @@ class PullListView(BoardMixin, generic.ListView):
     section = 'pulls'
 
     def get_state(self):
-        state = self.request.GET.get('state', 'open')
-        return state if state in dict(PULL_STATES) else 'open'
+        state = self.request.GET.get('state', 'all')
+        return state if state in dict(PULL_STATES) else 'all'
 
     def get_queryset(self):
         pulls = self.get_board().pulls
