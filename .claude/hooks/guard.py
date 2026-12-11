@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""憲法の違憲審査フック（PreToolUse）v0.2.1
+"""憲法の違憲審査フック（PreToolUse）v0.2.2
 
 ツールが使われる直前に呼ばれ、憲法に反する操作を止める。
 止めるときは終了コード2で終わり、理由を標準エラーに書く（Claudeに伝わる）。
@@ -235,6 +235,79 @@ def check_git_push(words, cwd):
             raise Stop("第4条3", "mainへのpushは禁止")
     if not refspecs and current_branch(cwd) in ("main", None):
         raise Stop("第4条3", "mainの上か、ブランチを確かめられない場所からのpushは禁止。作業ブランチを指定する")
+    # 名乗り：push 先のブランチは agent/自分の名前/… にする
+    prefix = f"agent/{agent_name()}/"
+    targets = []
+    for spec in refspecs:
+        target = spec.lstrip("+").split(":")[-1]
+        if target in ("HEAD", ""):
+            target = current_branch(cwd) or ""
+        targets.append(re.sub(r"^refs/heads/", "", target))
+    if not refspecs:
+        targets.append(current_branch(cwd) or "")
+    for target in targets:
+        if not target.startswith(prefix):
+            raise Stop("第13条", f"push先のブランチ（{target or '不明'}）は「{prefix}…」にする。"
+                       f"どのエージェントの仕事かを残すため（例：git push origin HEAD:{prefix}14-top-page）")
+
+
+# ── 名乗り（どのエージェントが書いたかを、GitHub の上に残す。第13条の記録のため） ──
+AGENT = {"name": None}
+
+
+def agent_name():
+    name = AGENT["name"]
+    if not name:
+        raise Stop("第13条", "どのエージェントかを確かめられない（agent_type がない）ため止めた。人間に知らせる")
+    return name
+
+
+def tag():
+    return f"【{agent_name()}】"
+
+
+def check_tagged(text, what):
+    if not (text or "").lstrip().startswith(tag()):
+        raise Stop("第13条", f"{what}は「{tag()}」で始める。どのエージェントが書いたかを残すため")
+
+
+def opt_values(rest, names):
+    """オプションの値を集める（-t x・--title x・--title=x の形）。"""
+    vals = []
+    for i, w in enumerate(rest):
+        if w in names and i + 1 < len(rest):
+            vals.append(rest[i + 1])
+        else:
+            for n in names:
+                if n.startswith("--") and w.startswith(n + "="):
+                    vals.append(w.split("=", 1)[1])
+    return vals
+
+
+def read_body_file(path, cwd):
+    if path == "-":
+        raise Stop("第13条", "本文を標準入力（-F -）で渡すと名乗りを確かめられない。-b か、ファイルで渡す")
+    try:
+        with open(os.path.join(cwd, path), encoding="utf-8", errors="replace") as f:
+            return f.read(4096)
+    except OSError:
+        raise Stop("第13条", f"本文のファイル（{path}）を読めないため、名乗りを確かめられない")
+
+
+def check_gh_naming(sub, rest, cwd):
+    titles = opt_values(rest, ("-t", "--title"))
+    if sub[1] == "create":
+        if "--fill" in rest or "-f" in rest or "--fill-first" in rest or "--fill-verbose" in rest or not titles:
+            raise Stop("第13条", f"タイトルを -t で渡し、「{tag()}」で始める")
+    for t in titles:
+        check_tagged(t, "タイトル")
+    if sub[1] in ("comment", "review"):
+        bodies = opt_values(rest, ("-b", "--body"))
+        bodies += [read_body_file(p, cwd) for p in opt_values(rest, ("-F", "--body-file"))]
+        if not bodies:
+            raise Stop("第13条", f"本文を -b（または -F でファイル）で渡し、「{tag()}」で始める")
+        for b in bodies:
+            check_tagged(b, "コメントの本文")
 
 
 # エージェントに許す gh の操作（読むものと、第4条4で認められたものだけ）。None はその下をすべて許す
@@ -324,6 +397,9 @@ def check_gh(words, cwd):
     if sub[:1] in (["issue"], ["pr"]) and sub[1:2] and sub[1] in ("comment", "edit", "review"):
         for n in target_numbers(rest):
             check_internal(n, cwd)
+    # 名乗り：Issue・PRのタイトルと、コメントの本文は【自分の名前】で始める
+    if sub[:1] in (["issue"], ["pr"]) and sub[1:2] and sub[1] in ("create", "comment", "edit", "review"):
+        check_gh_naming(sub, rest, cwd)
     if words[1:2] == ["api"]:
         check_gh_api(words[2:], cwd)
 
@@ -359,11 +435,23 @@ def check_gh_api(args, cwd):
     m = re.match(r"/?repos/([^/]+/[^/]+)", endpoint)
     if m and m.group(1) != "{owner}/{repo}":
         check_repo(m.group(1), cwd)
+    fields = {}
+    for i, a in enumerate(args):
+        if a in ("-f", "-F", "--field", "--raw-field") and i + 1 < len(args) and "=" in args[i + 1]:
+            k, v = args[i + 1].split("=", 1)
+            fields[k] = v
     m = re.search(r"/issues/(\d+)/(comments|labels)(/|$)", endpoint)
     if m and method in ("POST", "PUT", "DELETE"):
         check_internal(m.group(1), cwd)
+        if m.group(2) == "comments" and method == "POST":
+            if "--input" in args:
+                raise Stop("第13条", "--input では名乗りを確かめられない。-f body=… で渡す")
+            check_tagged(fields.get("body", ""), "コメントの本文")
         return
     if re.search(r"/issues$", endpoint) and method == "POST":
+        if "--input" in args:
+            raise Stop("第13条", "--input では名乗りを確かめられない。-f title=… で渡す")
+        check_tagged(fields.get("title", ""), "Issueのタイトル")
         return
     raise Stop("第4条4", "gh api で変えてよいのは、Issueの作成と、内部のIssue・PRへのコメントとラベルだけ")
 
@@ -439,6 +527,7 @@ def main():
     tool_input = data.get("tool_input", {}) or {}
     cwd = data.get("cwd") or project_dir()
     is_agent = bool(data.get("agent_id"))
+    AGENT["name"] = (data.get("agent_type") or "").split(":")[-1] or None
 
     try:
         # 第11条 R1：親セッションは作業しない
