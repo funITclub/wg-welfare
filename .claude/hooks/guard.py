@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""憲法の違憲審査フック（PreToolUse）v0.2.2
+"""憲法の違憲審査フック（PreToolUse）v0.4
 
 ツールが使われる直前に呼ばれ、憲法に反する操作を止める。
 止めるときは終了コード2で終わり、理由を標準エラーに書く（Claudeに伝わる）。
@@ -20,10 +20,15 @@ PROTECTED_FILES = {
     ".claude/settings.json", ".claude/settings.local.json",
     "docs/records/guard-log.jsonl",
 }
-PROTECTED_DIRS = (".claude/agents/", ".claude/hooks/")
+PROTECTED_DIRS = (".claude/agents/", ".claude/hooks/",
+                  # エージェントを起こす仕組み（起こす条件・止めるスイッチ・上限）。第4条6
+                  ".github/workflows/", ".github/scripts/")
 # コマンドの中で保護されたファイルを指す文字列
 PROTECTED_NAMES = ("CONSTITUTION.md", "CLAUDE.md", "AGENTS.md", ".claude/agents",
-                   ".claude/hooks", ".claude/settings", "guard-log.jsonl")
+                   ".claude/hooks", ".claude/settings", "guard-log.jsonl",
+                   ".github/workflows", ".github/scripts")
+# エージェントがマージ・承認してはいけないブランチ（main は人間が受け入れる。records は仕組みだけが書く）
+HUMAN_BRANCHES = ("main", "records")
 # エージェントの作業場所（isolation: worktree）。この下はふつうの作業ファイル
 WORKTREES = re.compile(r"^\.claude/worktrees/[^/]+/")
 
@@ -64,7 +69,8 @@ def log(data, article, reason):
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps({
                 "time": datetime.now(timezone.utc).isoformat(),
-                "agent": data.get("agent_type") or ("親セッション" if not data.get("agent_id") else "不明"),
+                # agent_id がなければ親セッション（--agent で起動されると agent_type だけが付くことがある）
+                "agent": (data.get("agent_type") or "不明") if data.get("agent_id") else "親セッション",
                 "tool": data.get("tool_name"),
                 "article": article,
                 "reason": reason,
@@ -312,9 +318,12 @@ def check_gh_naming(sub, rest, cwd):
 
 # エージェントに許す gh の操作（読むものと、第4条4で認められたものだけ）。None はその下をすべて許す
 GH_ALLOWED = {
-    "issue": {"list", "view", "status", "create", "comment", "edit"},
-    "pr": {"list", "view", "status", "diff", "checks", "create", "comment", "edit", "review", "checkout"},
-    "label": {"list"},
+    # v0.4：main 以外の Issue・PR の扱いはエージェント群に任せる（第4条3・4）。
+    # main へのマージ・承認は check_gh で止める。Issue の削除・移動は元に戻せないので許さない
+    "issue": {"list", "view", "status", "create", "comment", "edit", "close", "reopen", "lock", "unlock"},
+    "pr": {"list", "view", "status", "diff", "checks", "create", "comment", "edit", "review", "checkout",
+           "merge", "ready", "close", "reopen"},
+    "label": {"list", "create", "edit"},
     "repo": {"view"},
     "run": {"list", "view", "watch"},
     "workflow": {"list", "view"},
@@ -372,20 +381,77 @@ def target_numbers(rest):
     return list(dict.fromkeys(nums))
 
 
+# gh pr merge の、値を一つ取るオプション（-s・-m・-r・-d は値を取らない）
+MERGE_VALUE_OPTS = {"-t", "--subject", "-b", "--body", "-F", "--body-file", "--match-head-commit",
+                    "-A", "--author-email"}
+
+
+def merge_target(rest):
+    """gh pr merge の対象（番号・URL・ブランチ名）。なければ None（今のブランチのPR）。"""
+    skip = False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w in MERGE_VALUE_OPTS:
+            skip = True
+            continue
+        if w.startswith("-"):
+            continue
+        m = ISSUE_URL.search(w)
+        return m.group(1) if m else w.lstrip("#")
+    return None
+
+
+def pr_base(target, cwd):
+    """PRのマージ先のブランチ。確かめられなければ None。"""
+    cmd = ["gh", "pr", "view"] + ([target] if target else []) + ["--json", "baseRefName", "--jq", ".baseRefName"]
+    try:
+        out = subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
+def check_not_human_branch(target, cwd, what):
+    base = pr_base(target, cwd)
+    if base is None:
+        raise Stop("第4条3", f"PRのマージ先を確かめられないため、{what}を止めた")
+    if base in HUMAN_BRANCHES:
+        if base == "main":
+            raise Stop("第4条3", f"mainへのPRの{what}は人間が行う（最後の受け入れ）")
+        raise Stop("第4条6", f"{base} ブランチは仕組みだけが書く。{what}はしない")
+
+
 def check_gh(words, cwd):
     words = strip_repo_opts(words, cwd)
     sub = words[1:3]
     rest = words[3:]
-    if sub[:2] == ["pr", "merge"]:
-        raise Stop("第4条3", "マージできるのは人間だけ")
-    if sub[:1] == ["issue"] and sub[1:2] and sub[1] in ("close", "delete", "transfer", "reopen", "lock"):
-        raise Stop("第4条4", "Issueのクローズ・削除・再開などは人間が行う")
-    if sub[:1] == ["pr"] and sub[1:2] and sub[1] in ("close", "ready", "reopen"):
-        raise Stop("第4条4", "PRのクローズ・下書きの解除は人間が行う")
+    if sub == ["issue", "delete"] or sub == ["issue", "transfer"]:
+        raise Stop("第4条4", "Issueの削除・ほかのリポジトリへの移動は、元に戻せないのでしない")
+    # main へのマージ・承認は人間だけ（第4条3・4）。main 以外へはエージェント群に任せる
+    if sub == ["pr", "merge"]:
+        target = merge_target(rest)
+        if target and not re.fullmatch(r"\d+", target):
+            raise Stop("第4条3", "マージするPRは番号で指定する（マージ先を確かめるため）")
+        check_not_human_branch(target, cwd, "マージ")
+        if target:
+            check_internal(target, cwd)
     if sub == ["pr", "review"] and any(a == "-a" or a.startswith("--approve") for a in rest):
-        raise Stop("第4条4", "PRの承認は人間が行う")
-    if sub == ["pr", "create"] and not ("--draft" in rest or "-d" in rest):
-        raise Stop("第4条4", "PRは下書き（--draft）で作る")
+        nums = target_numbers(rest)
+        check_not_human_branch(nums[0] if nums else None, cwd, "承認")
+    # records ブランチを相手にPRを作らない・向け直さない（第4条6）
+    if sub[:1] == ["pr"] and sub[1:2] and sub[1] in ("create", "edit"):
+        for b in opt_values(rest, ("-B", "--base")):
+            if b in HUMAN_BRANCHES[1:]:
+                raise Stop("第4条6", f"{b} ブランチは仕組みだけが書く。PRの相手にしない")
+    # 閉じる・開き直す・ロックなどは、番号で指した内部のIssue・PRだけ（第6条2）
+    if sub[:1] in (["issue"], ["pr"]) and sub[1:2] and sub[1] in ("close", "reopen", "lock", "unlock", "ready"):
+        nums = target_numbers(rest)
+        if not nums and not (sub[0] == "pr" and sub[1] == "ready"):
+            raise Stop("第6条2", "対象を番号で指定する（内部のIssue・PRか確かめるため）")
+        for n in nums:
+            check_internal(n, cwd)
     # 許された操作だけを通す（label delete・release・workflow run などは人間が行う）
     group = words[1] if len(words) > 1 else ""
     if group not in GH_ALLOWED:

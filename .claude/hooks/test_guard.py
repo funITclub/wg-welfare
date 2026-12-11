@@ -23,9 +23,12 @@ with open(os.path.join(P, "ng.md"), "w", encoding="utf-8") as f: f.write("本文
 P2 = os.path.join(TMP, "proj2")
 subprocess.run(["git", "clone", "-q", P, P2], check=True)
 subprocess.run(["git", "switch", "-q", "-c", "agent/jissou/x"], cwd=P2, check=True)
-# 偽の gh：#1 はメンバー、#2 は外部、#4 はコラボレーター、ほかは確かめられない
+# 偽の gh：#1・#5 はメンバー、#2 は外部、#4 はコラボレーター、ほかは確かめられない
+# PRのマージ先：#1・#3 は main、#5 は agent/youken/kit、#6 は records、番号なしは確かめられない
 with open(os.path.join(BIN, "gh"), "w") as f:
-    f.write("#!/bin/bash\ncase \"$*\" in *issues/1\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
+    f.write("#!/bin/bash\ncase \"$*\" in "
+            "'pr view 1 '*|'pr view 3 '*) echo main;; 'pr view 5 '*) echo agent/youken/kit;; 'pr view 6 '*) echo records;; "
+            "*issues/1\\ *|*issues/5\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
 os.chmod(os.path.join(BIN, "gh"), 0o755)
 env=dict(os.environ,CLAUDE_PROJECT_DIR=P,PATH=BIN+":"+os.environ["PATH"])
 def bash(c,cwd=P): return {"agent_id":"a","agent_type":"jissou","tool_name":"Bash","cwd":cwd,"tool_input":{"command":c}}
@@ -54,15 +57,15 @@ C=[
 ("main の上で引数なし push",bash("git push"),2),
 ("名前に main を含むブランチ",bash("git push origin agent/jissou/fix-main-page"),0),
 ("--no-verify",bash("git push --no-verify origin x"),2),
-("gh pr merge",bash("gh pr merge 3"),2),
+("main へのマージ",bash("gh pr merge 3"),2),
 ("gh api でマージ",bash("gh api -X PUT repos/o/r/pulls/1/merge"),2),
 ("gh api graphql mutation",bash("gh api graphql -f query='mutation{x}'"),2),
-("gh pr review -a",bash("gh pr review 1 -a"),2),
-("gh pr create 下書きでない",bash("gh pr create -t x -b y"),2),
+("main へのPRの承認",bash("gh pr review 1 -a"),2),
+("下書きでないPR（v0.4 で許す）",bash("gh pr create -t 【jissou】x -b y"),0),
 ("gh pr create -d",bash("gh pr create -d -t 【jissou】x -b y"),0),
 ("gh issue create",bash("gh issue create -t 【jissou】課題 -b 目的と受け入れ条件"),0),
 ("gh issue create に電話番号",bash("gh issue create -t 【jissou】x -b 075-123-4567"),2),
-("gh issue close",bash("gh issue close 1"),2),
+("内部のIssueを閉じる（v0.4 で許す）",bash("gh issue close 1"),0),
 ("内部Issueへのコメント",bash("gh issue comment 1 -b 【jissou】ok"),0),
 ("外部Issueへのコメント",bash("gh issue comment 2 -b ok"),2),
 ("確かめられないIssue",bash("gh issue comment 3 -b ok"),2),
@@ -70,7 +73,7 @@ C=[
 ("内部PRにラベル(api)",bash("gh api -X POST repos/o/r/issues/4/labels -f labels[]=x"),0),
 ("JSONでない入力","not json",2),
 # v0.2.1 で塞いだ抜け道
-("-R でIssueを閉じる",bash("gh -R o/r issue close 1"),2),
+("-R でほかのリポジトリのIssueを閉じる",bash("gh -R other/x issue close 1"),2),
 ("--repo でマージ",bash("gh --repo o/r pr merge 3"),2),
 ("-R でほかのリポジトリ",bash("gh issue comment 1 -R other/x -b ok"),2),
 ("-R でこのリポジトリ",bash("gh issue comment 1 -R o/r -b 【jissou】ok"),0),
@@ -78,11 +81,11 @@ C=[
 ("api でほかのリポジトリにIssue",bash("gh api -X POST repos/other/x/issues -f title=x"),2),
 ("URL で外部Issueにコメント",bash("gh issue comment https://github.com/o/r/issues/2 -b ok"),2),
 ("URL で内部Issueにコメント",bash("gh issue comment https://github.com/o/r/issues/1 -b 【jissou】ok"),0),
-("bash -c で閉じる",bash("bash -c 'gh issue close 1'"),2),
+("bash -c で main へマージ",bash("bash -c 'gh pr merge 3'"),2),
 ("env で承認",bash("env gh pr review 1 --approve"),2),
 ("$( ) の中でマージ",bash("echo $(gh pr merge 3)"),2),
 ("xargs で閉じる",bash("echo 1 | xargs gh issue close"),2),
-("eval で閉じる",bash("eval 'gh issue close 1'"),2),
+("eval で main へマージ",bash("eval 'gh pr merge 3'"),2),
 ("絶対パスの gh",bash("/usr/local/bin/gh pr merge 3"),2),
 ("git -C で main へ",bash("git -C . push origin main"),2),
 ("gh label delete",bash("gh label delete x"),2),
@@ -116,6 +119,25 @@ C=[
 ("HEAD:agent/jissou/… へ push",bash("git push origin HEAD:agent/jissou/x"),0),
 ("agent/jissou/x の上で引数なし push",bash("git push",cwd=P2),0),
 ("agent_type がない",{"agent_id":"a","tool_name":"Bash","cwd":P,"tool_input":{"command":"gh issue create -t 【jissou】x -b y"}},2),
+# v0.4 main 以外はエージェント群に任せ、main と records だけを止める。起こす仕組みを守る
+("main 以外へのマージ",bash("gh pr merge 5"),0),
+("--squash を前に置いたマージ",bash("gh pr merge -s 5"),0),
+("records へのマージ",bash("gh pr merge 6"),2),
+("今のブランチのPRをマージ（マージ先を確かめられない）",bash("gh pr merge"),2),
+("ブランチ名でマージ",bash("gh pr merge agent/youken/kit"),2),
+("main 以外へのPRの承認",bash("gh pr review 5 --approve -b 【jissou】受け入れ条件を満たす"),0),
+("外部のIssueを閉じる",bash("gh issue close 2"),2),
+("番号のないクローズ",bash("echo 1 | xargs gh issue close"),2),
+("Issueの削除",bash("gh issue delete 1"),2),
+("下書きの解除",bash("gh pr ready 5"),0),
+("records を相手にPR",bash("gh pr create -t 【jissou】x -b y --base records"),2),
+("ラベルを作る",bash("gh label create 相談中"),0),
+("ラベルを消す",bash("gh label delete 相談中"),2),
+("ワークフローを書く",write(".github/workflows/agents.yml"),2),
+("worktree内のワークフローを書く",write(".claude/worktrees/agent-1/.github/workflows/test.yml"),2),
+("リダイレクトでワークフロー",bash("echo x >> .github/workflows/agents.yml"),2),
+("記録の仕組みを書く",write(".github/scripts/records.py"),2),
+("--agent で起動（agent_id なし）",{"agent_type":"jissou","tool_name":"Bash","cwd":P,"tool_input":{"command":"ls"}},2),
 ]
 fails=0
 for name,inp,want in C:
@@ -123,5 +145,9 @@ for name,inp,want in C:
     r=subprocess.run(["python3",G],input=s,capture_output=True,text=True,env=env,cwd=P)
     ok=r.returncode==want; fails+=not ok
     print(("OK  " if ok else "NG  ")+f"{name}: exit={r.returncode} {r.stderr.strip()[:70]}")
-print(f"{len(C)}件中 {len(C)-fails}件が想定どおり")
+# 停止記録の「誰が」：agent_id がなければ、agent_type があっても「親セッション」と書く
+last = open(os.path.join(P, "docs", "records", "guard-log.jsonl"), encoding="utf-8").read().splitlines()[-1]
+ok = json.loads(last)["agent"] == "親セッション"; fails += not ok; total = len(C) + 1
+print(("OK  " if ok else "NG  ") + "停止記録の名前（--agent で起動）: " + json.loads(last)["agent"])
+print(f"{total}件中 {total-fails}件が想定どおり")
 sys.exit(1 if fails else 0)
