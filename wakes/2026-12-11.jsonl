@@ -1,1 +1,2 @@
 {"phase": "start", "time": "2026-12-11T13:54:23+09:00", "run_id": "48716660363", "event": "workflow_dispatch"}
+{"phase": "end", "time": "2026-12-11T13:54:50+09:00", "run_id": "48716660363", "event": "workflow_dispatch", "minutes": 0.4, "exit": "0", "transcripts": "残した", "guard_stops": 0}
