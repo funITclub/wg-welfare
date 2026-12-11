@@ -15,7 +15,7 @@
 ## リポジトリ
 
 - `funITclub/wg-welfare`。公開リポジトリで、ライセンスはMIT
-- 書き込めるのは、チーム `wg-welfare` のメンバーとエージェント専用のアカウントだけ
+- 書き込めるのは、チーム `wg-welfare` のメンバーだけ。エージェントは MasateruHirano のアカウントで、権限を絞ったトークンを使って動く（憲法第4条8）。人間の MasateruHirano とは名乗りで見分ける
 - Issueは活動ページにそのまま出る。外部の人もIssueを立てられるが、エージェントは扱わない（憲法第6条2）。内部か外部かは、Issueの `author_association`（OWNER・MEMBER・COLLABORATORが内部）で見分ける
 
 ## 開発のルール（wg-templateに準拠）
