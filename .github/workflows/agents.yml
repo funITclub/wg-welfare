@@ -1,0 +1,177 @@
+# エージェントを起こす（憲法 v0.4 第6条5）
+#
+# 内部で何かが起きたとき（10分まとめて1回）と、平日の 9・12・15・18・21 時（日本時間）に、
+# 親セッションを立ち上げて「全員を起動して」とだけ渡す。親セッションは10体すべてを同時に起動し、
+# 誰も選ばない（第11条R2）。どのエージェントがどの順番で動くかといった筋書きは、ここには書かない。
+#
+# 仕組みが持つのは、起こす・止める・守る・受け入れる、とそれを残すことだけ。
+#   止める：変数 AGENTS_ENABLED が true のときだけ動く。1日（日本時間）12回まで
+#   守る  ：外部の人の出来事では起こさない（第6条2）。動くのは main の定義（pull_request_target）
+#   残す  ：起動の記録・実行記録・停止記録を records ブランチに残す（.github/scripts/records.py）
+# このファイルと .github/scripts/ は、人間だけが変えられる（第4条6。guard.py が止める）。
+#
+# 動かすには、このリポジトリに次のものが要る（MasateruHirano が入れる）。
+#   Secrets   AGENTS_GH_TOKEN          エージェント用の、権限を絞ったトークン
+#                                      （GITHUB_TOKEN で付けたコメントやラベルは次の起動を起こさないので使わない）
+#   Secrets   CLAUDE_CODE_OAUTH_TOKEN  Claude の契約のトークン（claude setup-token で作る）
+#   Variables AGENTS_ENABLED           止めるスイッチ。true のときだけ動く
+
+name: エージェントを起こす
+
+on:
+  issues:
+    types: [opened, edited, closed, reopened, labeled, unlabeled]
+  issue_comment:
+    types: [created, edited]
+  # pull_request ではなく pull_request_target：作業ブランチのワークフローではなく、main の定義で動かすため
+  pull_request_target:
+    types: [opened, edited, closed, reopened, synchronize, ready_for_review, labeled, unlabeled]
+  schedule:
+    # 平日の 9・12・15・18・21 時（日本時間）＝ 0・3・6・9・12 時（UTC）。祝日・年末年始は見ていない
+    - cron: '0 0,3,6,9,12 * * 1-5'
+  # 人間が手で流すとき（Actions →「エージェントを起こす」→「Run workflow」）
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  DAILY_LIMIT: '12'
+
+jobs:
+  gate:
+    # 出来事を10分まとめる。待っている間に次の出来事が来たら、待っている分は取り消され、最後の1回だけが進む
+    concurrency:
+      group: agents-gate
+      cancel-in-progress: true
+    runs-on: ubuntu-latest
+    outputs:
+      go: ${{ steps.check.outputs.go }}
+    steps:
+      - name: 入口の確認（止めるスイッチ・Secrets・外部の人）
+        id: check
+        env:
+          ENABLED: ${{ vars.AGENTS_ENABLED }}
+          HAS_GH: ${{ secrets.AGENTS_GH_TOKEN != '' }}
+          HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
+          EVENT: ${{ github.event_name }}
+          ASSOC: ${{ github.event.comment.author_association || github.event.issue.author_association || github.event.pull_request.author_association || '' }}
+        run: |
+          go=true
+          if [ "$ENABLED" != "true" ]; then
+            echo "::notice::止めるスイッチ（AGENTS_ENABLED）が切れているので、何もしません"; go=false
+          fi
+          if [ "$HAS_GH" != "true" ] || [ "$HAS_CLAUDE" != "true" ]; then
+            echo "::notice::Secrets（AGENTS_GH_TOKEN・CLAUDE_CODE_OAUTH_TOKEN）がないので、何もしません"; go=false
+          fi
+          case "$EVENT" in
+            schedule|workflow_dispatch) ;;
+            *) case "$ASSOC" in
+                 OWNER|MEMBER|COLLABORATOR) ;;
+                 *) echo "::notice::外部の人の出来事（${ASSOC:-不明}）なので、起こしません（第6条2）"; go=false ;;
+               esac ;;
+          esac
+          echo "go=$go" >> "$GITHUB_OUTPUT"
+
+      - name: 10分待つ（出来事をまとめる）
+        if: steps.check.outputs.go == 'true' && github.event_name != 'schedule' && github.event_name != 'workflow_dispatch'
+        run: sleep 600
+
+  wake:
+    needs: gate
+    if: needs.gate.outputs.go == 'true'
+    # 起こすのは1回ずつ。次の起動は、今の起動が終わるまで待つ
+    concurrency:
+      group: agents-wake
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: write   # records ブランチに書く（GITHUB_TOKEN）
+    steps:
+      - name: main を取ってくる（エージェントのトークンで。エージェントはこのトークンで push する）
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          token: ${{ secrets.AGENTS_GH_TOKEN }}
+          fetch-depth: 0
+
+      - name: records ブランチを用意する
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          RECORDS="$RUNNER_TEMP/records"
+          echo "RECORDS=$RECORDS" >> "$GITHUB_ENV"
+          url="https://x-access-token:${TOKEN}@github.com/${REPO}.git"
+          if git ls-remote --exit-code --heads "$url" records >/dev/null 2>&1; then
+            git clone -q --depth 1 --branch records "$url" "$RECORDS"
+          else
+            mkdir -p "$RECORDS"
+            git -C "$RECORDS" init -q -b records
+            git -C "$RECORDS" remote add origin "$url"
+          fi
+          git -C "$RECORDS" config user.name "wg-welfare 起こす仕組み"
+          git -C "$RECORDS" config user.email "records@wg-welfare.invalid"
+
+      - name: 上限を確かめ、起動の始まりを残す
+        id: limit
+        run: |
+          n=$(python3 .github/scripts/records.py count --records "$RECORDS")
+          if [ "$n" -ge "$DAILY_LIMIT" ]; then
+            echo "::notice::今日はもう ${n} 回起こしたので、起こしません（上限 ${DAILY_LIMIT} 回）"
+            echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          python3 .github/scripts/records.py start --records "$RECORDS" \
+            --run-id "${{ github.run_id }}" --event "${{ github.event_name }}"
+          git -C "$RECORDS" add -A
+          git -C "$RECORDS" commit -q -m "起こす：${{ github.run_id }}（${{ github.event_name }}）"
+          git -C "$RECORDS" push -q origin records
+          echo "go=true" >> "$GITHUB_OUTPUT"
+          echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
+
+      - name: Claude Code を入れる
+        if: steps.limit.outputs.go == 'true'
+        run: |
+          npm install -g @anthropic-ai/claude-code
+          claude --version
+          git config --global user.name "wg-welfare エージェント"
+          git config --global user.email "agents@wg-welfare.invalid"
+
+      - name: 全員を起こす
+        id: run
+        if: steps.limit.outputs.go == 'true'
+        env:
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
+        run: |
+          set +e
+          # 親セッション（場）には「全員を起動して」とだけ渡す。誰を起動するかは選ばせない（CLAUDE.md・第11条R2）
+          # 安全の網は guard.py（.claude/settings.json のフック）。止めたものは docs/records/guard-log.jsonl に追記される
+          timeout 45m claude -p "全員を起動して" \
+            --permission-mode acceptEdits \
+            --allowedTools "Agent" "Read" "Write" "Edit" "Glob" "Grep" "Bash" \
+            --output-format stream-json --verbose \
+            > "$RUNNER_TEMP/parent.jsonl" 2> "$RUNNER_TEMP/parent.err"
+          code=$?
+          echo "exit=$code" >> "$GITHUB_OUTPUT"
+          echo "親セッションの終わり：exit=$code"
+          tail -n 20 "$RUNNER_TEMP/parent.err" || true
+          exit 0
+
+      - name: 記録を残す（秘密が紛れていないか確かめてから）
+        if: always() && steps.limit.outputs.go == 'true'
+        env:
+          AGENTS_GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          git diff --no-color -U0 -- docs/records/guard-log.jsonl | sed -n 's/^+{/{/p' > "$RUNNER_TEMP/guard-diff.jsonl" || true
+          python3 .github/scripts/records.py end --records "$RECORDS" \
+            --run-id "${{ github.run_id }}" --event "${{ github.event_name }}" \
+            --start "${{ steps.limit.outputs.start }}" --exit "${{ steps.run.outputs.exit }}" \
+            --parent "$RUNNER_TEMP/parent.jsonl" --transcripts "$HOME/.claude/projects" \
+            --guard-diff "$RUNNER_TEMP/guard-diff.jsonl"
+          git -C "$RECORDS" add -A
+          git -C "$RECORDS" commit -q -m "記録：${{ github.run_id }}（${{ github.event_name }}）" || true
+          git -C "$RECORDS" push -q origin records
