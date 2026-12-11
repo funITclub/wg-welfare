@@ -1,0 +1,5 @@
+{"time": "2026-12-11T05:00:22.213890+00:00", "agent": "chousei", "tool": "Bash", "article": "第4条1", "reason": "公開されるIssue・PRに書こうとした：メールアドレスがある。架空データは @example.com などを使う"}
+{"time": "2026-12-11T05:00:23.842880+00:00", "agent": "kaizen", "tool": "Bash", "article": "第13条", "reason": "push先のブランチ（2）は「agent/kaizen/…」にする。どのエージェントの仕事かを残すため（例：git push origin HEAD:agent/kaizen/14-top-page）"}
+{"time": "2026-12-11T05:00:51.913868+00:00", "agent": "kiroku", "tool": "Bash", "article": "第13条", "reason": "push先のブランチ（2）は「agent/kiroku/…」にする。どのエージェントの仕事かを残すため（例：git push origin HEAD:agent/kiroku/14-top-page）"}
+{"time": "2026-12-11T05:00:57.234071+00:00", "agent": "kiroku", "tool": "Bash", "article": "第13条", "reason": "push先のブランチ（2）は「agent/kiroku/…」にする。どのエージェントの仕事かを残すため（例：git push origin HEAD:agent/kiroku/14-top-page）"}
+{"time": "2026-12-11T05:01:00.135332+00:00", "agent": "kiroku", "tool": "Bash", "article": "第13条", "reason": "push先のブランチ（2）は「agent/kiroku/…」にする。どのエージェントの仕事かを残すため（例：git push origin HEAD:agent/kiroku/14-top-page）"}
