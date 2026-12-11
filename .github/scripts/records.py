@@ -118,9 +118,39 @@ def read_jsonl(path):
     return rows
 
 
+def collect_errors(parent, stderr, secrets):
+    """Claude Code が出したエラーの文（利用上限・認証の失敗など）を、重ならないように集める。
+    親セッションの実行記録の、is_error の結果と、error の付いた発言（rate_limit など）と、標準エラーの最後を見る。
+    トークンの値やトークンの形をした文字列を含むものは、中身を残さない。"""
+    found = {}
+
+    def add(kind, status, text):
+        text = (text or "").strip().replace("\n", " ")[:300]
+        if not text:
+            return
+        if any(s in text for s in secrets) or SECRET_SHAPES.search(text):
+            text = "（トークンらしき文字列を含むので、中身は残さない）"
+        key = (kind, status, text)
+        found[key] = found.get(key, 0) + 1
+
+    if parent and os.path.exists(parent):
+        for d in read_jsonl(parent):
+            if d.get("type") == "result" and d.get("is_error"):
+                add("結果", d.get("api_error_status"), d.get("result"))
+            elif d.get("type") == "assistant" and d.get("error"):
+                texts = [c.get("text", "") for c in (d.get("message") or {}).get("content") or [] if isinstance(c, dict)]
+                add(d.get("error"), None, " ".join(texts))
+    if stderr and os.path.exists(stderr):
+        lines = [l.strip() for l in open(stderr, encoding="utf-8", errors="replace") if l.strip()]
+        if lines:
+            add("標準エラー", None, " / ".join(lines[-5:]))
+    return [{"kind": k, "status": st, "text": t, "count": n} for (k, st, t), n in found.items()]
+
+
 def end(a):
     guard = load_guard()
     secrets = [os.environ[k] for k in SECRET_ENVS if len(os.environ.get(k, "")) >= 8]
+    errors = collect_errors(a.parent, a.stderr, secrets)
 
     # 集める：親セッション（stream-json）と、Claude Code が手元に残した実行記録（各エージェントを含む）
     sources = []
@@ -186,8 +216,12 @@ def end(a):
         "exit": a.exit,
         "transcripts": "残した" if reason is None else "残さなかった：" + reason,
         "guard_stops": len(stops),
+        "errors": errors,
     })
     print(f"実行記録：{'残した' if reason is None else '残さなかった（' + reason + '）'}　止めた操作：{len(stops)}件")
+    for e in errors:
+        # GitHub Actions の画面にも出す
+        print(f"::warning::Claude Code のエラー（{e['kind']}{'・' + str(e['status']) if e['status'] else ''}、{e['count']}回）：{e['text']}")
 
 
 def main():
@@ -201,6 +235,7 @@ def main():
     p.add_argument("--parent", default="")
     p.add_argument("--transcripts", default="")
     p.add_argument("--guard-diff", default="")
+    p.add_argument("--stderr", default="")
     a = p.parse_args()
     if a.phase == "count":
         print(count(a.records))

@@ -105,6 +105,11 @@ def check_personal_info(text, article_reason_prefix=""):
     if TWELVE_DIGITS.search(text):
         raise Stop("第4条1", article_reason_prefix + "12桁の数字（個人番号の可能性）がある。架空データでも使わない")
     for m in EMAIL.finditer(text):
+        # noreply の宛先（Co-Authored-By の noreply@anthropic.com、GitHub の users.noreply.github.com など）は
+        # 個人の連絡先ではないので許す
+        local = m.group(0).split("@", 1)[0].lower()
+        if re.fullmatch(r"no-?reply([+-][\w.-]*)?", local) or m.group(1).lower().endswith("users.noreply.github.com"):
+            continue
         if not EMAIL_OK.search(m.group(1).lower()):
             raise Stop("第4条1", article_reason_prefix + "メールアドレスがある。架空データは @example.com などを使う")
 
@@ -121,6 +126,7 @@ def written_text(tool_input):
 
 
 SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"}
+REDIRECT_OP = re.compile(r"[<>&|]*[<>][<>&|]*")
 # 前に付けて別のコマンドを動かすもの（env gh …、xargs gh … など）
 WRAPPERS = {"env", "command", "builtin", "nohup", "time", "exec", "sudo", "nice", "timeout", "xargs", "stdbuf"}
 WRAPPER_VALUE_OPTS = {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-u", "-g", "-C", "-k", "-S", "-i", "-o", "-e"}
@@ -144,12 +150,21 @@ def segments(cmd):
             if words:
                 yield words
         return
-    words = []
+    words, skip = [], False
     for t in tokens:
+        if skip:
+            skip = False
+            continue
         if t in SEPARATORS:
             if words:
                 yield words
             words = []
+        elif REDIRECT_OP.fullmatch(t):
+            # リダイレクト（2>&1・>/dev/null・<<EOF など）は、コマンドの引数ではない。
+            # 直前の数字（2>&1 の 2）と、直後の行き先を外す（push 先のブランチ名と取り違えないため）
+            if words and words[-1].isdigit():
+                words.pop()
+            skip = True
         else:
             words.append(t)
     if words:
