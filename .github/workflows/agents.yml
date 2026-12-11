@@ -101,12 +101,15 @@ jobs:
     permissions:
       contents: write   # records ブランチに書く（GITHUB_TOKEN）
     steps:
-      - name: main を取ってくる（エージェントのトークンで。エージェントはこのトークンで push する）
+      - name: main を取ってくる
         uses: actions/checkout@v7
         with:
           ref: main
           token: ${{ secrets.AGENTS_GH_TOKEN }}
           fetch-depth: 0
+          # トークンを Git の設定に保存させない。保存すると条件付きの読み込み（includeIf）が足され、
+          # Claude Code がエージェントの作業場所（worktree）を作れなくなる。push の認証は次の手順で gh に任せる
+          persist-credentials: false
 
       - name: records ブランチを用意する
         env:
@@ -142,13 +145,18 @@ jobs:
           echo "go=true" >> "$GITHUB_OUTPUT"
           echo "start=$(date +%s)" >> "$GITHUB_OUTPUT"
 
-      - name: Claude Code を入れる
+      - name: Claude Code を入れ、Git の認証を gh に任せる
         if: steps.limit.outputs.go == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
         run: |
           npm install -g @anthropic-ai/claude-code
           claude --version
           git config --global user.name "wg-welfare エージェント"
           git config --global user.email "agents@wg-welfare.invalid"
+          # Git の認証を gh に任せる（条件なしのふつうの設定）。gh は GH_TOKEN（エージェントのトークン）を
+          # その都度読むので、トークンの値はファイルに書かれない
+          gh auth setup-git --hostname github.com
 
       - name: 全員を起こす
         id: run
