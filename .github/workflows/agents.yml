@@ -6,7 +6,8 @@
 #
 # 仕組みが持つのは、起こす・止める・守る・受け入れる、とそれを残すことだけ。
 #   止める：変数 AGENTS_ENABLED が true のときだけ動く。1日（日本時間）12回まで
-#   守る  ：外部の人の出来事では起こさない（第6条2）。動くのは main の定義（pull_request_target）
+#   守る  ：出来事を起こした人が、このリポジトリに書き込める人でなければ起こさない（第6条2）。
+#           動くのは main の定義（pull_request_target）
 #   残す  ：起動の記録・実行記録・停止記録を records ブランチに残す（.github/scripts/records.py）
 # このファイルと .github/scripts/ は、人間だけが変えられる（第4条6。guard.py が止める）。
 #
@@ -48,14 +49,18 @@ jobs:
     outputs:
       go: ${{ steps.check.outputs.go }}
     steps:
-      - name: 入口の確認（止めるスイッチ・Secrets・外部の人）
+      - name: 入口の確認（止めるスイッチ・Secrets・出来事を起こした人）
         id: check
         env:
           ENABLED: ${{ vars.AGENTS_ENABLED }}
           HAS_GH: ${{ secrets.AGENTS_GH_TOKEN != '' }}
           HAS_CLAUDE: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN != '' }}
           EVENT: ${{ github.event_name }}
-          ASSOC: ${{ github.event.comment.author_association || github.event.issue.author_association || github.event.pull_request.author_association || '' }}
+          # 出来事を起こした人。出来事の中の author_association は外から見た関係（メンバーを公開していない人は
+          # CONTRIBUTOR になる）なので使わず、書き込める人かどうかをトークンで GitHub に聞く
+          SENDER: ${{ github.event.sender.login }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
         run: |
           go=true
           if [ "$ENABLED" != "true" ]; then
@@ -65,11 +70,18 @@ jobs:
             echo "::notice::Secrets（AGENTS_GH_TOKEN・CLAUDE_CODE_OAUTH_TOKEN）がないので、何もしません"; go=false
           fi
           case "$EVENT" in
+            # 定時の起動は人が起こさない。手で流せるのは書き込める人だけ
             schedule|workflow_dispatch) ;;
-            *) case "$ASSOC" in
-                 OWNER|MEMBER|COLLABORATOR) ;;
-                 *) echo "::notice::外部の人の出来事（${ASSOC:-不明}）なので、起こしません（第6条2）"; go=false ;;
-               esac ;;
+            *)
+              perm=""
+              if [ -n "$GH_TOKEN" ] && [ -n "$SENDER" ]; then
+                perm=$(gh api "repos/$REPO/collaborators/$SENDER/permission" --jq .permission 2>/dev/null || true)
+              fi
+              case "$perm" in
+                admin|maintain|write) ;;
+                # 確かめられないとき（外部の人・ボット・API の失敗）は起こさない
+                *) echo "::notice::出来事を起こした人（${SENDER:-不明}）が、このリポジトリに書き込める人だと確かめられないので、起こしません（第6条2）"; go=false ;;
+              esac ;;
           esac
           echo "go=$go" >> "$GITHUB_OUTPUT"
 
