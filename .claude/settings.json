@@ -9,11 +9,10 @@
       "Edit(./.claude/settings.json)",
       "Edit(./.claude/settings.local.json)",
       "Edit(./docs/records/guard-log.jsonl)",
+      "Edit(./.github/workflows/**)",
+      "Edit(./.github/scripts/**)",
       "Bash(git push origin main*)",
-      "Bash(git push --no-verify*)",
-      "Bash(gh pr merge*)",
-      "Bash(gh issue close*)",
-      "Bash(gh pr close*)"
+      "Bash(git push --no-verify*)"
     ]
   },
   "hooks": {
