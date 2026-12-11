@@ -52,8 +52,22 @@ WG-03のリポジトリ `funITclub/wg-welfare` のルートに、このフォル
    - Secrets `CLAUDE_CODE_OAUTH_TOKEN`：Claude の契約のトークン（ターミナルで `claude setup-token` を実行して作る）
    - Variables `AGENTS_ENABLED`：最初は `false`
    - どちらのトークンも、チャットやIssueには貼らない
-5. 下の「動作確認」を済ませる
-6. 作りたいものを Issue に書き、`AGENTS_ENABLED` を `true` にする
+5. Actions の方針（policy）を作る。公開リポジトリでは、GitHub が既定で `pull_request_target` をきっかけに動くワークフローを止めている（2026年12月2日から）。`agents.yml` だけに、使う出来事を許す方針を、リポジトリ単位で作る（WG-03 では作成済み。番号 29629）
+   - 画面：リポジトリの Settings → Actions → Policies。または、adminのアカウントで次を流す
+
+     ```bash
+     gh api -X POST repos/funITclub/wg-welfare/actions/policies --input - <<'JSON'
+     {"name": "agents.yml に pull_request_target を許す", "enforcement": "active",
+      "conditions": {"workflow_path": {"include": [".github/workflows/agents.yml"], "exclude": []}},
+      "rules": [{"type": "restrict_action_events",
+                 "parameters": {"allowed_events": ["issues", "issue_comment", "pull_request_target", "schedule", "workflow_dispatch"]}}]}
+     JSON
+     ```
+
+   - 許す出来事は一覧に書いたものだけになる（書かなかった出来事では `agents.yml` は動かない）。`agents.yml` のきっかけを変えたら、この一覧も合わせる
+   - ほかのワークフロー（test.yml・deploy.yml）は対象にしない
+6. 下の「動作確認」を済ませる
+7. 作りたいものを Issue に書き、`AGENTS_ENABLED` を `true` にする
 
 手元で動かすときは、トークンを `GH_TOKEN` に入れて Claude Code を起動し（例：`GH_TOKEN=〈トークン〉 claude`）、「全員を起動して」と頼みます。`gh auth login` で入れると、同じアカウントのadminのトークンと置き換わってしまうので使いません。
 
@@ -130,6 +144,7 @@ WG-03のリポジトリ `funITclub/wg-welfare` のルートに、このフォル
 - **アカウントの兼任：** エージェントは MasateruHirano のアカウントで動くので、GitHubの上では人間の MasateruHirano と同じ名前になります。区別は名乗りだけで、人間が名乗らないという約束の上に成り立っています。
 - **adminの例外：** エージェントが動くアカウント（MasateruHirano）はadminです。トークンの権限を絞っても、ルールセットの例外がエージェントの操作にも効くかどうかは確かめていません。main へのマージは guard.py が止めます（第4条3）が、guard.py の網をくぐった操作には効きません。
 - **利用上限：** 起こす仕組みは Claude の契約のトークンで動き、手元で使う Claude と利用上限を共有します。1回に10体が起動するので、1日12回の上限は、最大で120回のエージェントの起動になります。運用記録を見て見直してください。
+- **`pull_request_target` を許していること：** GitHub が公開リポジトリで既定で止めているきっかけを、`agents.yml` だけに許しています（導入のしかた5）。このきっかけで動くワークフローは、PRから起こされても Secrets を持って動きます。`agents.yml` 自身は main だけを取ってきて、PRのコードは動かしません。外部の人のPRは入口で止めます。ただし、起こされたエージェントが作業のなかで内部のPRのブランチを取ってきてテストを流すと、そのコードは Secrets と同じ場所で動きます
 - **ワークフローが使うのは main の定義：** 起こす仕組みは、main にある `agents.yml` と `.claude/` で動きます。エージェントが作業ブランチで定義を変えても、起こされ方は変わりません（そもそも guard.py が書き換えを止めます）。
 
 ## 動作確認（導入時）
