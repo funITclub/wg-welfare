@@ -40,7 +40,7 @@ WG-03のリポジトリ `funITclub/wg-welfare` のルートに、このフォル
 
 ## 導入のしかた
 
-0. `dot-claude` フォルダがある場合は、名前を `.claude` に変える（Macでは、ターミナルで `mv dot-claude .claude`。Finderでは先頭が「.」の名前は隠しフォルダになる）
+0. `dot-claude`・`dot-github` フォルダがある場合は、名前を `.claude`・`.github` に変える（Macでは、ターミナルで `mv dot-claude .claude` と `mv dot-github .github`。Finderでは先頭が「.」の名前は隠しフォルダになる）。リポジトリにすでに `.github` があるときは、中の `workflows/agents.yml` と `scripts/records.py` だけを足す
 1. エージェントが動くアカウントを決める。WG-03では MasateruHirano が兼ねる（憲法第4条8）。そのアカウントで、権限を絞ったトークン（fine-grained personal access token）を作る
    - 対象のリポジトリは `funITclub/wg-welfare` だけ。権限は Contents・Issues・Pull requests の読み書きと、Metadata の読み取りだけ
    - adminの権限を持つトークンでは動かさない。guard.py の網をくぐった操作が、リポジトリの設定やorganizationに届いてしまう
