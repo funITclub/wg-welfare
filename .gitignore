@@ -30,3 +30,6 @@ staticfiles/
 
 # 部品置き場
 _src
+
+# エージェントの作業場所（Claude Code の isolation: worktree が作る）。コミットしない
+.claude/worktrees/
