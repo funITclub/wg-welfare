@@ -17,6 +17,7 @@ BIN = os.path.join(TMP, "bin")
 os.makedirs(P); os.makedirs(BIN)
 subprocess.run(["git", "init", "-q", "-b", "main"], cwd=P, check=True)
 subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x"], cwd=P, check=True)
+subprocess.run(["git", "remote", "add", "origin", "https://github.com/o/r.git"], cwd=P, check=True)
 # 偽の gh：#1 はメンバー、#2 は外部、#4 はコラボレーター、ほかは確かめられない
 with open(os.path.join(BIN, "gh"), "w") as f:
     f.write("#!/bin/bash\ncase \"$*\" in *issues/1\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
@@ -63,6 +64,30 @@ C=[
 ("外部Issueにラベル(api)",bash("gh api -X POST repos/o/r/issues/2/labels -f labels[]=x"),2),
 ("内部PRにラベル(api)",bash("gh api -X POST repos/o/r/issues/4/labels -f labels[]=x"),0),
 ("JSONでない入力","not json",2),
+# v0.2.1 で塞いだ抜け道
+("-R でIssueを閉じる",bash("gh -R o/r issue close 1"),2),
+("--repo でマージ",bash("gh --repo o/r pr merge 3"),2),
+("-R でほかのリポジトリ",bash("gh issue comment 1 -R other/x -b ok"),2),
+("-R でこのリポジトリ",bash("gh issue comment 1 -R o/r -b ok"),0),
+("GH_REPO でほかのリポジトリ",bash("GH_REPO=other/x gh issue comment 1 -b ok"),2),
+("api でほかのリポジトリにIssue",bash("gh api -X POST repos/other/x/issues -f title=x"),2),
+("URL で外部Issueにコメント",bash("gh issue comment https://github.com/o/r/issues/2 -b ok"),2),
+("URL で内部Issueにコメント",bash("gh issue comment https://github.com/o/r/issues/1 -b ok"),0),
+("bash -c で閉じる",bash("bash -c 'gh issue close 1'"),2),
+("env で承認",bash("env gh pr review 1 --approve"),2),
+("$( ) の中でマージ",bash("echo $(gh pr merge 3)"),2),
+("xargs で閉じる",bash("echo 1 | xargs gh issue close"),2),
+("eval で閉じる",bash("eval 'gh issue close 1'"),2),
+("絶対パスの gh",bash("/usr/local/bin/gh pr merge 3"),2),
+("git -C で main へ",bash("git -C . push origin main"),2),
+("gh label delete",bash("gh label delete x"),2),
+("gh release create",bash("gh release create v1"),2),
+("gh workflow run",bash("gh workflow run test"),2),
+("gh issue list",bash("gh issue list"),0),
+("gh pr view",bash("gh pr view 1"),0),
+("内部Issueにラベル",bash("gh issue edit 1 --add-label 担当中"),0),
+("本文の数字を番号と取り違えない",bash("gh issue comment 1 -b 5"),0),
+("本文の ; や | で区切らない",bash("gh issue comment 1 -b 'a; b | gh issue close 1'"),0),
 ]
 fails=0
 for name,inp,want in C:

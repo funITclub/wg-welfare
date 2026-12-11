@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""憲法の違憲審査フック（PreToolUse）v0.2
+"""憲法の違憲審査フック（PreToolUse）v0.2.1
 
 ツールが使われる直前に呼ばれ、憲法に反する操作を止める。
 止めるときは終了コード2で終わり、理由を標準エラーに書く（Claudeに伝わる）。
@@ -114,15 +114,85 @@ def written_text(tool_input):
     return "\n".join(parts)
 
 
+SEPARATORS = {"&&", "||", ";", "|", "&", "(", ")", ";;", "|&"}
+# 前に付けて別のコマンドを動かすもの（env gh …、xargs gh … など）
+WRAPPERS = {"env", "command", "builtin", "nohup", "time", "exec", "sudo", "nice", "timeout", "xargs", "stdbuf"}
+WRAPPER_VALUE_OPTS = {"-I", "-n", "-P", "-L", "-d", "-E", "-s", "-u", "-g", "-C", "-k", "-S", "-i", "-o", "-e"}
+SHELLS = {"bash", "sh", "zsh", "dash", "ksh", "fish"}
+ASSIGN = re.compile(r"[A-Za-z_]\w*=.*", re.S)
+# $( … )、` … `、<( … ) の中身
+SUBST = re.compile(r"\$\(([^()]*)\)|`([^`]*)`|[<>]\(([^()]*)\)")
+
+
 def segments(cmd):
-    """&& ; | || で区切った一つずつのコマンドを、語の並びにして返す。"""
-    for seg in re.split(r"&&|\|\||;|\||\n", cmd):
-        try:
-            words = shlex.split(seg)
-        except ValueError:
+    """&& ; | || などで区切った一つずつのコマンドを、語の並びにして返す（引用符の中では区切らない）。"""
+    try:
+        lex = shlex.shlex(cmd.replace("\n", " ; "), posix=True, punctuation_chars=True)
+        lex.whitespace_split = True
+        lex.commenters = ""
+        tokens = list(lex)
+    except ValueError:
+        # 引用符が閉じていないなど。区切り文字で粗く分ける
+        for seg in re.split(r"&&|\|\||;|\||\n", cmd):
             words = seg.split()
-        if words:
-            yield words
+            if words:
+                yield words
+        return
+    words = []
+    for t in tokens:
+        if t in SEPARATORS:
+            if words:
+                yield words
+            words = []
+        else:
+            words.append(t)
+    if words:
+        yield words
+
+
+def unwrap(words):
+    """env・xargs などの前置きと VAR=値 を外し、本体のコマンドを返す。コマンド名はパスを外す。"""
+    while words:
+        w = words[0]
+        if ASSIGN.fullmatch(w):
+            words = words[1:]
+            continue
+        base = os.path.basename(w)
+        if base not in WRAPPERS:
+            break
+        words = words[1:]
+        while words and (words[0].startswith("-") or ASSIGN.fullmatch(words[0])
+                         or (base in ("timeout", "nice") and re.fullmatch(r"[\d.]+[smhd]?", words[0]))):
+            words = words[2:] if words[0] in WRAPPER_VALUE_OPTS else words[1:]
+    if words:
+        words = [os.path.basename(words[0])] + words[1:]
+    return words
+
+
+def repo_slug(text):
+    """owner/repo の形にそろえる（URL・.git・大文字小文字の違いを外す）。"""
+    s = text.strip().lower()
+    s = re.sub(r"^(https?://|ssh://)?(git@)?(www\.)?github\.com[:/]", "", s)
+    s = re.sub(r"\.git$", "", s).strip("/")
+    return s
+
+
+def origin_repo(cwd):
+    try:
+        out = subprocess.run(["git", "remote", "get-url", "origin"],
+                             cwd=cwd, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return repo_slug(out.stdout) if out.returncode == 0 and out.stdout.strip() else None
+
+
+def check_repo(target, cwd):
+    """-R・--repo・GH_REPO で指したリポジトリが、このリポジトリかどうか。"""
+    here = origin_repo(cwd)
+    if here is None:
+        raise Stop("第4条4", "このリポジトリがどれかを確かめられないため、-R・--repo・GH_REPO を使う操作は止めた")
+    if repo_slug(target) != here:
+        raise Stop("第4条4", f"ほかのリポジトリ（{target}）は扱わない")
 
 
 def author_association(number, cwd):
@@ -167,7 +237,70 @@ def check_git_push(words, cwd):
         raise Stop("第4条3", "mainの上か、ブランチを確かめられない場所からのpushは禁止。作業ブランチを指定する")
 
 
+# エージェントに許す gh の操作（読むものと、第4条4で認められたものだけ）。None はその下をすべて許す
+GH_ALLOWED = {
+    "issue": {"list", "view", "status", "create", "comment", "edit"},
+    "pr": {"list", "view", "status", "diff", "checks", "create", "comment", "edit", "review", "checkout"},
+    "label": {"list"},
+    "repo": {"view"},
+    "run": {"list", "view", "watch"},
+    "workflow": {"list", "view"},
+    "auth": {"status"},
+    "search": None, "status": None, "api": None, "help": None,
+    "--version": None, "--help": None, "version": None,
+}
+# 値を一つ取る gh issue / gh pr のオプション（その値を番号と取り違えないため）
+GH_VALUE_OPTS = {"-b", "--body", "-F", "--body-file", "-t", "--title", "-l", "--label", "--add-label",
+                 "--remove-label", "-a", "--assignee", "--add-assignee", "--remove-assignee", "-m",
+                 "--milestone", "-p", "--project", "--add-project", "--remove-project", "-B", "--base",
+                 "-H", "--head", "-r", "--reviewer", "--add-reviewer", "--remove-reviewer", "-T",
+                 "--template", "-q", "--jq", "--json", "-s", "--state", "-L", "--limit", "-A", "--author",
+                 "-S", "--search", "-c", "--comments"}
+ISSUE_URL = re.compile(r"/(?:issues|pull)/(\d+)(?:\D|$)")
+
+
+def strip_repo_opts(words, cwd):
+    """-R・--repo を外す。指したリポジトリがこのリポジトリでなければ止める。"""
+    out, i = [words[0]], 1
+    while i < len(words):
+        w = words[i]
+        if w in ("-R", "--repo"):
+            check_repo(words[i + 1] if i + 1 < len(words) else "", cwd)
+            i += 2
+            continue
+        if w.startswith("--repo="):
+            check_repo(w.split("=", 1)[1], cwd)
+        elif w.startswith("-R") and len(w) > 2:
+            check_repo(w[2:], cwd)
+        else:
+            out.append(w)
+        i += 1
+    return out
+
+
+def target_numbers(rest):
+    """gh issue / gh pr の対象の番号（#12・12・URL）。オプションの値は数えない。"""
+    nums, skip = [], False
+    for w in rest:
+        if skip:
+            skip = False
+            continue
+        if w in GH_VALUE_OPTS:
+            skip = True
+            continue
+        if w.startswith("-"):
+            continue
+        if re.fullmatch(r"#?\d+", w):
+            nums.append(w.lstrip("#"))
+        else:
+            m = ISSUE_URL.search(w)
+            if m:
+                nums.append(m.group(1))
+    return list(dict.fromkeys(nums))
+
+
 def check_gh(words, cwd):
+    words = strip_repo_opts(words, cwd)
     sub = words[1:3]
     rest = words[3:]
     if sub[:2] == ["pr", "merge"]:
@@ -176,15 +309,21 @@ def check_gh(words, cwd):
         raise Stop("第4条4", "Issueのクローズ・削除・再開などは人間が行う")
     if sub[:1] == ["pr"] and sub[1:2] and sub[1] in ("close", "ready", "reopen"):
         raise Stop("第4条4", "PRのクローズ・下書きの解除は人間が行う")
-    if sub == ["pr", "review"] and ("--approve" in rest or "-a" in rest):
+    if sub == ["pr", "review"] and any(a == "-a" or a.startswith("--approve") for a in rest):
         raise Stop("第4条4", "PRの承認は人間が行う")
     if sub == ["pr", "create"] and not ("--draft" in rest or "-d" in rest):
         raise Stop("第4条4", "PRは下書き（--draft）で作る")
+    # 許された操作だけを通す（label delete・release・workflow run などは人間が行う）
+    group = words[1] if len(words) > 1 else ""
+    if group not in GH_ALLOWED:
+        raise Stop("第4条4", f"gh {group} は、エージェントに許された操作ではない")
+    allowed = GH_ALLOWED[group]
+    if allowed is not None and (len(words) < 3 or words[2] not in allowed):
+        raise Stop("第4条4", f"gh {' '.join(words[1:3])} は、エージェントに許された操作ではない")
     # 外部の人が立てたIssue・PRには触らない
     if sub[:1] in (["issue"], ["pr"]) and sub[1:2] and sub[1] in ("comment", "edit", "review"):
-        nums = [w for w in rest if re.fullmatch(r"#?\d+", w)]
-        if nums:
-            check_internal(nums[0].lstrip("#"), cwd)
+        for n in target_numbers(rest):
+            check_internal(n, cwd)
     if words[1:2] == ["api"]:
         check_gh_api(words[2:], cwd)
 
@@ -217,6 +356,9 @@ def check_gh_api(args, cwd):
         return
     if method == "GET":
         return
+    m = re.match(r"/?repos/([^/]+/[^/]+)", endpoint)
+    if m and m.group(1) != "{owner}/{repo}":
+        check_repo(m.group(1), cwd)
     m = re.search(r"/issues/(\d+)/(comments|labels)(/|$)", endpoint)
     if m and method in ("POST", "PUT", "DELETE"):
         check_internal(m.group(1), cwd)
@@ -226,24 +368,63 @@ def check_gh_api(args, cwd):
     raise Stop("第4条4", "gh api で変えてよいのは、Issueの作成と、内部のIssue・PRへのコメントとラベルだけ")
 
 
-def check_bash(cmd, cwd):
+def check_bash(cmd, cwd, depth=0):
+    if depth > 5:
+        raise Stop("第4条4", "入れ子の深いコマンドは確かめきれないため止めた")
+    depth += 1
     # 第4条6：コマンド経由で保護されたファイルを書き換えない
     for target in REDIRECT.findall(cmd):
         if any(n in target for n in PROTECTED_NAMES):
             raise Stop("第4条6", f"{target} への書き込みは人間だけが行う")
     if any(n in cmd for n in PROTECTED_NAMES) and WRITE_VERBS.search(cmd):
         raise Stop("第4条6", "保護されたファイルを書き換えうるコマンドなので止めた（読むだけなら Read や cat・grep を使う）")
+    # GH_REPO=… で、ほかのリポジトリを指していないか
+    for m in re.finditer(r"\bGH_REPO=(['\"]?)([^\s'\";|&]+)\1", cmd):
+        check_repo(m.group(2), cwd)
+    # $( … )・` … `・<( … ) の中のコマンドも調べる
+    for m in SUBST.finditer(cmd):
+        inner = next(g for g in m.groups() if g is not None)
+        if inner.strip():
+            check_bash(inner, cwd, depth)
     uses_gh_text = False
     for words in segments(cmd):
-        if words[:2] == ["git", "push"]:
-            check_git_push(words, cwd)
+        words = unwrap(words)
+        if not words:
+            continue
+        # bash -c '…'・eval '…' の中のコマンドも調べる
+        if words[0] in SHELLS and "-c" in words[1:]:
+            i = words.index("-c")
+            if i + 1 < len(words):
+                check_bash(words[i + 1], cwd, depth)
+            continue
+        if words[0] == "eval":
+            check_bash(" ".join(words[1:]), cwd, depth)
+            continue
+        if words[0] == "git":
+            git_cwd, words = git_words(words, cwd)
+            if words[1:2] == ["push"]:
+                check_git_push(words, git_cwd)
         if words[0] == "gh":
             check_gh(words, cwd)
-            if words[1:2] in (["issue"], ["pr"], ["api"]):
+            if any(w in ("issue", "pr", "api") for w in words[1:3]):
                 uses_gh_text = True
     # 第4条1：公開されるIssue・PR・コメントに個人情報らしき文字列を書かない
     if uses_gh_text:
         check_personal_info(cmd, "公開されるIssue・PRに書こうとした：")
+
+
+def git_words(words, cwd):
+    """git の前置きのオプション（-C・-c など）を外す。-C があれば、その場所を返す。"""
+    i, where = 1, cwd
+    while i < len(words) and words[i].startswith("-"):
+        w = words[i]
+        if w in ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--exec-path"):
+            if w == "-C" and i + 1 < len(words):
+                where = os.path.join(where, words[i + 1])
+            i += 2
+        else:
+            i += 1
+    return where, ["git"] + words[i:]
 
 
 def main():
