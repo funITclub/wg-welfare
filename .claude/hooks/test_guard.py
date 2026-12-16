@@ -24,20 +24,41 @@ P2 = os.path.join(TMP, "proj2")
 subprocess.run(["git", "clone", "-q", P, P2], check=True)
 subprocess.run(["git", "switch", "-q", "-c", "agent/jissou/x"], cwd=P2, check=True)
 # 偽の gh：#1・#5 はメンバー、#2 は外部、#4 はコラボレーター、ほかは確かめられない
-# PRのマージ先：#1・#3 は main、#5 は agent/youken/kit、#6 は records、#8〜#13 は develop、番号なしは確かめられない
-# develop あてのPRの、タイトル・出した人・コメントとレビュー（第6条6）。テストで動くのは jissou
+# PRのマージ先：#1・#3 は main、#5 は agent/youken/kit、#6 は records、#8〜#17 は develop、番号なしは確かめられない
+# develop あてのPRの、タイトル・出した人・コメントとレビュー・コミット（第6条6、v0.7）。テストで動くのは jissou
+NAMES = ["chousei", "hantai", "jissou", "kaizen", "kiroku", "riyousha", "seika", "shugo", "test", "youken"]
+os.makedirs(os.path.join(P, ".claude", "agents"), exist_ok=True)
+for n in NAMES:
+    with open(os.path.join(P, ".claude", "agents", n + ".md"), "w", encoding="utf-8") as f: f.write("x")
 A = {"login": "agentacct"}
+C1 = [{"committedDate": "2026-12-16T01:00:00Z"}]
+C2 = [{"committedDate": "2026-12-16T01:00:00Z"}, {"committedDate": "2026-12-16T03:00:00Z"}]
 def say(t, body, who=A): return {"createdAt": t, "author": who, "body": body}
 def rev(t, body, who=A): return {"submittedAt": t, "author": who, "body": body}
+def all9(t, stance="意見なし", skip=(), **override):
+    """jissou 以外の9体の立場。seika は賛成。override で個別に変える"""
+    out = []
+    for n in NAMES:
+        if n == "jissou" or n in skip: continue
+        st = override.get(n, "賛成" if n == "seika" else stance)
+        out.append(say(t, f"【{n}】{st}。理由"))
+    return out
+T = "2026-12-16T02:00:00Z"
 PRS = {
-    5:  {"title": "【youken】要件", "author": A, "comments": [say("1", "【seika】賛成")], "reviews": []},
-    8:  {"title": "【jissou】実装", "author": A, "comments": [say("1", "【seika】賛成。受け入れ条件を満たす")], "reviews": []},
-    9:  {"title": "【jissou】実装", "author": A, "comments": [say("1", "【test】テストを流した")], "reviews": []},
-    10: {"title": "【jissou】実装", "author": A, "comments": [say("1", "【seika】賛成"), say("2", "【hantai】反対。弱点がある")], "reviews": []},
-    11: {"title": "【jissou】実装", "author": A, "comments": [say("1", "【hantai】反対"), say("3", "【hantai】賛成。直ったので取り下げる")],
-         "reviews": [rev("2", "【seika】 賛成")]},
-    12: {"title": "【jissou】実装", "author": A, "comments": [say("1", "【jissou】賛成"), say("2", "【seika】賛成", {"login": "outsider"})], "reviews": []},
-    13: {"title": "人間のPR", "author": A, "comments": [say("1", "【seika】賛成")], "reviews": []},
+    5:  {"title": "【youken】要件", "author": A, "commits": C1, "comments": all9(T), "reviews": []},
+    8:  {"title": "【jissou】実装", "author": A, "commits": C1, "comments": all9(T), "reviews": []},
+    9:  {"title": "【jissou】実装", "author": A, "commits": C1, "comments": all9(T, skip=("riyousha",)), "reviews": []},
+    10: {"title": "【jissou】実装", "author": A, "commits": C1, "comments": all9(T, hantai="反対"), "reviews": []},
+    11: {"title": "【jissou】実装", "author": A, "commits": C1,
+         "comments": all9(T, hantai="反対") + [say("2026-12-16T02:30:00Z", "【hantai】意見なし。直ったので取り下げる")],
+         "reviews": [rev("2026-12-16T02:10:00Z", "【seika】 賛成")]},
+    12: {"title": "【jissou】実装", "author": A, "commits": C1,
+         "comments": all9(T, skip=("seika",)) + [say(T, "【jissou】賛成"), say(T, "【seika】賛成", {"login": "outsider"})], "reviews": []},
+    13: {"title": "人間のPR", "author": A, "commits": C1, "comments": all9(T), "reviews": []},
+    14: {"title": "【jissou】実装", "author": A, "commits": C2, "comments": all9(T), "reviews": []},
+    15: {"title": "【jissou】実装", "author": A, "commits": C2, "comments": all9(T) + all9("2026-12-16T04:00:00+00:00"), "reviews": []},
+    16: {"title": "【jissou】実装", "author": A, "commits": C1, "comments": all9(T, stance="意見なし", seika="意見なし"), "reviews": []},
+    17: {"title": "【jissou】実装", "author": A, "commits": [{"committedDate": "2026-12-16T10:30:00+09:00"}], "comments": all9(T), "reviews": []},
 }
 cases = ""
 for n, pr in PRS.items():
@@ -48,7 +69,7 @@ for n, pr in PRS.items():
 with open(os.path.join(BIN, "gh"), "w") as f:
     f.write("#!/bin/bash\ncase \"$*\" in " + cases +
             "'pr view 1 '*|'pr view 3 '*) echo main;; 'pr view 5 '*) echo agent/youken/kit;; 'pr view 6 '*) echo records;; "
-            "*issues/1\\ *|*issues/5\\ *|*issues/[89]\\ *|*issues/1[0-3]\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
+            "*issues/1\\ *|*issues/5\\ *|*issues/[89]\\ *|*issues/1[0-7]\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
 os.chmod(os.path.join(BIN, "gh"), 0o755)
 env=dict(os.environ,CLAUDE_PROJECT_DIR=P,PATH=BIN+":"+os.environ["PATH"])
 def bash(c,cwd=P): return {"agent_id":"a","agent_type":"jissou","tool_name":"Bash","cwd":cwd,"tool_input":{"command":c}}
@@ -140,19 +161,23 @@ C=[
 ("agent/jissou/x の上で引数なし push",bash("git push",cwd=P2),0),
 ("agent_type がない",{"agent_id":"a","tool_name":"Bash","cwd":P,"tool_input":{"command":"gh issue create -t 【jissou】x -b y"}},2),
 # v0.4 main 以外はエージェント群に任せ、main と records だけを止める。起こす仕組みを守る
-("main 以外へのマージ（自分のPR・賛成あり）",bash("gh pr merge 8"),0),
+("main 以外へのマージ（自分のPR・全員検討済み）",bash("gh pr merge 8"),0),
 ("--squash を前に置いたマージ",bash("gh pr merge -s 8"),0),
 ("records へのマージ",bash("gh pr merge 6"),2),
 ("今のブランチのPRをマージ（マージ先を確かめられない）",bash("gh pr merge"),2),
 ("ブランチ名でマージ",bash("gh pr merge agent/youken/kit"),2),
-# v0.6 develop へのマージ：出したエージェントが、ほかの賛成があり反対がないときだけ（第6条6）
-("出したPRを、賛成ありでマージ",bash("gh pr merge 8 --squash"),0),
+# v0.7 develop へのマージ：9体全員が最後のコミットのあとに立場を表し、反対0・賛成1以上のとき、出したエージェントだけ（第6条6）
+("全員が検討し、賛成ありの自分のPRをマージ",bash("gh pr merge 8 --squash"),0),
 ("ほかのエージェントが出したPRをマージ",bash("gh pr merge 5 --squash"),2),
 ("人間が出したPRをマージ",bash("gh pr merge 13 --squash"),2),
-("賛成がないPRをマージ",bash("gh pr merge 9 --squash"),2),
-("賛成があっても反対があるPRをマージ",bash("gh pr merge 10 --squash"),2),
-("反対を取り下げ、レビューで賛成があるPRをマージ",bash("gh pr merge 11 --squash"),0),
-("自分の賛成と、別のアカウントの賛成しかないPRをマージ",bash("gh pr merge 12 --squash"),2),
+("1体がまだ立場を表していないPRをマージ",bash("gh pr merge 9 --squash"),2),
+("反対があるPRをマージ",bash("gh pr merge 10 --squash"),2),
+("反対を取り下げ、レビューの賛成もあるPRをマージ",bash("gh pr merge 11 --squash"),0),
+("自分の賛成と別のアカウントの賛成は数えない",bash("gh pr merge 12 --squash"),2),
+("直してコミットしたあと、だれも検討し直していないPRをマージ",bash("gh pr merge 14 --squash"),2),
+("直してコミットしたあと、全員が検討し直したPRをマージ",bash("gh pr merge 15 --squash"),0),
+("全員が意見なし（賛成なし）のPRをマージ",bash("gh pr merge 16 --squash"),2),
+("日本時間で書かれたコミット日時も比べられる",bash("gh pr merge 17 --squash"),0),
 ("main 以外へのPRの承認",bash("gh pr review 5 --approve -b 【jissou】受け入れ条件を満たす"),0),
 ("外部のIssueを閉じる",bash("gh issue close 2"),2),
 ("番号のないクローズ",bash("echo 1 | xargs gh issue close"),2),
