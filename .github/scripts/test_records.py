@@ -164,5 +164,36 @@ check("往復：wakes/ に往復の回数と最後の往復の時刻", wake["rou
 out = subprocess.run([sys.executable, R, "last-round-start", "--records", rec], capture_output=True, text=True)
 check("往復：最後の起動の、最後の往復の時刻を出す", out.stdout.strip() == "2026-12-16T07:20:00Z", out.stdout)
 
+# 8. moved.py：Issue・PR・コメント・レビューのどれかが動いたか（偽の gh で）
+M = os.path.join(HERE, "moved.py")
+bindir = tempfile.mkdtemp(prefix="recordstest-gh-")
+with open(os.path.join(bindir, "gh"), "w") as f:
+    f.write("""#!/bin/bash
+case "$2" in
+  *"/issues?"*) echo "$ISSUES";;
+  *"/issues/comments?"*) echo "$COMMENTS";;
+  *"/pulls/comments?"*) echo '[]';;
+  *"/pulls?state=open"*) echo '[{"number": 7}]';;
+  *"/pulls/7/reviews"*) echo "$REVIEWS";;
+  *) exit 1;;
+esac
+""")
+os.chmod(os.path.join(bindir, "gh"), 0o755)
+
+
+def moved(**kw):
+    env = dict(os.environ, PATH=bindir + ":" + os.environ["PATH"], ISSUES="[]", COMMENTS="[]", REVIEWS="[]")
+    env.update(kw)
+    out = subprocess.run([sys.executable, M, "--repo", "o/r", "--since", "2026-12-16T06:53:26Z"],
+                         capture_output=True, text=True, env=env)
+    return out.stdout.strip()
+
+
+check("moved：何も動いていなければ 0", moved() == "0")
+check("moved：PRへのコメントだけでも数える（issues?since= が拾わない場合）", moved(COMMENTS='[{"id": 1}, {"id": 2}]') == "2")
+check("moved：あとのレビューは数え、前のレビューは数えない",
+      moved(REVIEWS='[{"submitted_at": "2026-12-16T06:53:40Z"}, {"submitted_at": "2026-12-16T06:50:00Z"}]') == "1")
+check("moved：確かめられないときは 1（往復を止めない）", moved(ISSUES="not json") == "1")
+
 print(f"{ok + ng}件中 {ok}件が想定どおり")
 sys.exit(1 if ng else 0)
