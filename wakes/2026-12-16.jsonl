@@ -1,3 +1,4 @@
 {"phase": "start", "time": "2026-12-16T14:45:00+09:00", "run_id": "49728950219", "event": "workflow_dispatch"}
 {"phase": "end", "time": "2026-12-16T14:47:58+09:00", "run_id": "49728950219", "event": "workflow_dispatch", "minutes": 2.9, "exit": "0", "transcripts": "残した", "guard_stops": 4, "errors": []}
 {"phase": "start", "time": "2026-12-16T14:58:23+09:00", "run_id": "49729369353", "event": "pull_request_target"}
+{"phase": "end", "time": "2026-12-16T14:59:30+09:00", "run_id": "49729369353", "event": "pull_request_target", "minutes": 1.1, "exit": "0", "transcripts": "残した", "guard_stops": 2, "errors": []}
