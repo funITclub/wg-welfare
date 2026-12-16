@@ -5,8 +5,11 @@
       起動の始まりを wakes/〈日本時間の日付〉.jsonl に1行書く。上限の数えにも使う
   python3 records.py count --records DIR
       今日（日本時間）起こした回数を出す
+  python3 records.py last-round-start --records DIR
+      前の起動の最後の往復が始まった時刻（UTC）を出す。なければ何も出さない
   python3 records.py end --records DIR --run-id ID --event NAME --start EPOCH --exit CODE
                         --parent FILE --transcripts DIR --guard-diff FILE
+                        [--rounds N --last-round-start TIME]
       親セッションと各エージェントの実行記録を runs/ID/ に、止めた操作を guard/ID.jsonl に、
       起動の終わりを wakes/ に書く
 
@@ -71,6 +74,27 @@ def count(records):
         except json.JSONDecodeError:
             pass
     return n
+
+
+def last_round_start(records):
+    """前の起動の最後の往復が始まった時刻。今日と昨日（日本時間）の wakes/ の、最後の終わりの行から読む。"""
+    d = os.path.join(records, "wakes")
+    days = [(datetime.now(JST) - timedelta(days=i)).strftime("%Y-%m-%d") for i in (0, 1)]
+    for day in days:
+        path = os.path.join(d, day + ".jsonl")
+        if not os.path.exists(path):
+            continue
+        last = None
+        for line in open(path, encoding="utf-8"):
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            if rec.get("phase") == "end" and rec.get("last_round_start"):
+                last = rec["last_round_start"]
+        if last:
+            return last
+    return ""
 
 
 def keep_line(d):
@@ -252,6 +276,8 @@ def end(a):
         "event": a.event,
         "minutes": round((now.timestamp() - float(a.start)) / 60, 1) if a.start else None,
         "exit": a.exit,
+        "rounds": int(getattr(a, "rounds", "")) if str(getattr(a, "rounds", "")).isdigit() else None,
+        "last_round_start": getattr(a, "last_round_start", "") or None,
         "transcripts": "残した" if reason is None else "残さなかった：" + reason,
         # 伏せた箇所：{ファイル: {種類: 件数}}。伏せる前の文字列は書かない
         "masked": masked if reason is None else {},
@@ -267,7 +293,7 @@ def end(a):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("phase", choices=["start", "count", "end"])
+    p.add_argument("phase", choices=["start", "count", "end", "last-round-start"])
     p.add_argument("--records", required=True)
     p.add_argument("--run-id", default="")
     p.add_argument("--event", default="")
@@ -277,9 +303,13 @@ def main():
     p.add_argument("--transcripts", default="")
     p.add_argument("--guard-diff", default="")
     p.add_argument("--stderr", default="")
+    p.add_argument("--rounds", default="")
+    p.add_argument("--last-round-start", default="")
     a = p.parse_args()
     if a.phase == "count":
         print(count(a.records))
+    elif a.phase == "last-round-start":
+        print(last_round_start(a.records))
     elif a.phase == "start":
         append(wakes_file(a.records), {
             "phase": "start",

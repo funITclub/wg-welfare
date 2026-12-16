@@ -6,6 +6,7 @@
 #
 # 仕組みが持つのは、起こす・止める・守る・受け入れる、とそれを残すことだけ。
 #   止める：変数 AGENTS_ENABLED が true のときだけ動く。1日（日本時間）12回まで
+#   往復  ：全員が動き終えたとき、そのあいだに誰かが書いていれば、続けて全員を起こす（MAX_ROUNDS 回まで）
 #   守る  ：出来事を起こした人が、このリポジトリに書き込める人でなければ起こさない（第6条2）。
 #           動くのは main の定義（pull_request_target）
 #   残す  ：起動の記録・実行記録・停止記録を records ブランチに残す（.github/scripts/records.py）
@@ -38,6 +39,9 @@ permissions:
 
 env:
   DAILY_LIMIT: '12'
+  # 1回の起動の中で、続けて全員を起こす回数の上限（第6条5）。全員が動き終えたとき、そのあいだに
+  # Issue・PR・コメントが動いていれば、10分待たずにもう一度全員を起こす。誰も書かなければそこで終わる
+  MAX_ROUNDS: '3'
 
 jobs:
   gate:
@@ -97,7 +101,8 @@ jobs:
       group: agents-wake
       cancel-in-progress: false
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # 1往復は45分まで、全体は135分まで（MAX_ROUNDS 回の往復を入れるため）
+    timeout-minutes: 150
     permissions:
       contents: write   # records ブランチに書く（GITHUB_TOKEN）
     steps:
@@ -131,12 +136,30 @@ jobs:
 
       - name: 上限を確かめ、起動の始まりを残す
         id: limit
+        env:
+          GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
+          REPO: ${{ github.repository }}
+          EVENT: ${{ github.event_name }}
         run: |
           n=$(python3 .github/scripts/records.py count --records "$RECORDS")
           if [ "$n" -ge "$DAILY_LIMIT" ]; then
             echo "::notice::今日はもう ${n} 回起こしたので、起こしません（上限 ${DAILY_LIMIT} 回）"
             echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
           fi
+          # 出来事で起こされたとき：前の起動の最後の往復のあとに何も動いていなければ、起こさない
+          # （前の起動の中ですでに応えた出来事で、もう一度全員を起こさないため。定時と手で流したときは見ない）
+          case "$EVENT" in
+            schedule|workflow_dispatch) ;;
+            *)
+              since=$(python3 .github/scripts/records.py last-round-start --records "$RECORDS")
+              if [ -n "$since" ]; then
+                moved=$(gh api "repos/$REPO/issues?state=all&since=$since&per_page=1" --jq length 2>/dev/null || echo 1)
+                if [ "$moved" = "0" ]; then
+                  echo "::notice::前の起動の最後の往復（${since}）のあとに、Issue・PR・コメントが動いていないので、起こしません"
+                  echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
+                fi
+              fi ;;
+          esac
           python3 .github/scripts/records.py start --records "$RECORDS" \
             --run-id "${{ github.run_id }}" --event "${{ github.event_name }}"
           git -C "$RECORDS" add -A
@@ -164,18 +187,37 @@ jobs:
         env:
           CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           GH_TOKEN: ${{ secrets.AGENTS_GH_TOKEN }}
+          REPO: ${{ github.repository }}
         run: |
           set +e
-          # 親セッション（場）には「全員を起動して」とだけ渡す。誰を起動するかは選ばせない（CLAUDE.md・第11条R2）
+          : > "$RUNNER_TEMP/parent.jsonl"; : > "$RUNNER_TEMP/parent.err"
+          deadline=$(( $(date +%s) + 135 * 60 ))
+          code=0; rounds=0; round_start=""
+          # 往復：全員が動き終えたとき、そのあいだに Issue・PR・コメントが動いていれば、もう一度全員を起こす（第6条5）
+          # 親セッション（場）には毎回「全員を起動して」とだけ渡す。誰を起動するかは選ばせない（CLAUDE.md・第11条R2）
           # 安全の網は guard.py（.claude/settings.json のフック）。止めたものは docs/records/guard-log.jsonl に追記される
-          timeout 45m claude -p "全員を起動して" \
-            --permission-mode acceptEdits \
-            --allowedTools "Agent" "Read" "Write" "Edit" "Glob" "Grep" "Bash" \
-            --output-format stream-json --verbose \
-            > "$RUNNER_TEMP/parent.jsonl" 2> "$RUNNER_TEMP/parent.err"
-          code=$?
+          for r in $(seq 1 "$MAX_ROUNDS"); do
+            left=$(( (deadline - $(date +%s)) / 60 ))
+            if [ "$left" -lt 10 ]; then echo "::notice::残りの時間が少ないので、往復を終えます"; break; fi
+            [ "$left" -gt 45 ] && left=45
+            round_start=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+            timeout "${left}m" claude -p "全員を起動して" \
+              --permission-mode acceptEdits \
+              --allowedTools "Agent" "Read" "Write" "Edit" "Glob" "Grep" "Bash" \
+              --output-format stream-json --verbose \
+              >> "$RUNNER_TEMP/parent.jsonl" 2>> "$RUNNER_TEMP/parent.err"
+            code=$?; rounds=$r
+            echo "往復 ${r} の終わり：exit=$code"
+            # エラー（利用上限・認証の失敗・時間切れなど）のときは、続けない
+            if [ "$code" -ne 0 ]; then break; fi
+            moved=$(gh api "repos/$REPO/issues?state=all&since=$round_start&per_page=1" --jq length 2>/dev/null || echo 0)
+            if [ "$moved" = "0" ]; then echo "往復 ${r} では、Issue・PR・コメントが動かなかったので終えます"; break; fi
+            [ "$r" -lt "$MAX_ROUNDS" ] && echo "往復 ${r} で Issue・PR・コメントが動いたので、続けて全員を起こします"
+          done
           echo "exit=$code" >> "$GITHUB_OUTPUT"
-          echo "親セッションの終わり：exit=$code"
+          echo "rounds=$rounds" >> "$GITHUB_OUTPUT"
+          echo "round_start=$round_start" >> "$GITHUB_OUTPUT"
+          echo "親セッションの終わり：exit=$code（${rounds} 往復）"
           tail -n 20 "$RUNNER_TEMP/parent.err" || true
           exit 0
 
@@ -191,7 +233,8 @@ jobs:
             --run-id "${{ github.run_id }}" --event "${{ github.event_name }}" \
             --start "${{ steps.limit.outputs.start }}" --exit "${{ steps.run.outputs.exit }}" \
             --parent "$RUNNER_TEMP/parent.jsonl" --transcripts "$HOME/.claude/projects" \
-            --guard-diff "$RUNNER_TEMP/guard-diff.jsonl" --stderr "$RUNNER_TEMP/parent.err"
+            --guard-diff "$RUNNER_TEMP/guard-diff.jsonl" --stderr "$RUNNER_TEMP/parent.err" \
+            --rounds "${{ steps.run.outputs.rounds }}" --last-round-start "${{ steps.run.outputs.round_start }}"
           git -C "$RECORDS" add -A
           git -C "$RECORDS" commit -q -m "記録：${{ github.run_id }}（${{ github.event_name }}）" || true
           git -C "$RECORDS" push -q origin records
