@@ -11,10 +11,12 @@
       起動の終わりを wakes/ に書く
 
 公開リポジトリに残すので、残す前に確かめる（README「記録」）。
-- トークンの値・トークンの形をした文字列が、どこかにあれば、実行記録は残さない
-- エージェントが書いた文（発言と道具への入力）に個人情報らしき文字列があれば、実行記録は残さない
-  （見分け方は guard.py と同じ。読んだファイルの中身は見ない）
-どちらのときも、残さなかったことだけを wakes/ に書く。
+- トークンの値・トークンの形をした文字列が、どこかにあれば、実行記録は残さない。
+  残さなかった理由と範囲（この起動の実行記録すべて、見つかった場所）だけを wakes/ に書く
+- 個人情報らしき文字列は、伏せてから残す（Issue #31）。見分け方は guard.py と同じ（find_personal_info）。
+  エージェントが書いた文だけでなく、読んだものや道具の結果も含め、残す行の文字列をすべて伏せる。
+  伏せる前の文字列は、records ブランチにも Actions のログにも出さない。伏せた種類と件数を wakes/ に書く。
+  伏せたあとに、まだ見つかるとき（伏せ方の誤り）は、その起動の実行記録は残さない
 エージェントの動き方は何も決めない。仕組みが記録を残すだけである。
 """
 import argparse
@@ -87,22 +89,61 @@ def keep_line(d):
     return d
 
 
-def written_by_agent(d):
-    """エージェントが書いた文（発言と道具への入力）。"""
-    out = []
-    msg = d.get("message")
-    if d.get("type") != "assistant" or not isinstance(msg, dict):
-        return out
-    for c in msg.get("content") or []:
-        if not isinstance(c, dict):
+MASK = "〔伏せた：{}〕"
+
+
+def mask_text(text, guard, counts):
+    """個人情報らしき文字列を〔伏せた：種類〕に置きかえる。counts に種類ごとの件数を足す。"""
+    found = sorted(guard.find_personal_info(text))
+    if not found:
+        return text
+    # 重なるもの（メールアドレスの中の12桁など）は、ひとつにまとめて先に見つかった種類で伏せる
+    spans = []
+    for start, stop, kind, _ in found:
+        if spans and start < spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], stop)
             continue
-        if c.get("type") == "text":
-            out.append(c.get("text", ""))
-        elif c.get("type") == "tool_use":
-            # ファイルのパスは個人情報ではないので見ない（一時フォルダの数字を取り違えないため）
-            inp = {k: v for k, v in (c.get("input") or {}).items() if k not in ("file_path", "path", "notebook_path", "cwd")}
-            out.append(json.dumps(inp, ensure_ascii=False))
-    return out
+        spans.append([start, stop, kind])
+    out, pos = [], 0
+    for start, stop, kind in spans:
+        out.append(text[pos:start])
+        out.append(MASK.format(kind))
+        counts[kind] = counts.get(kind, 0) + 1
+        pos = stop
+    out.append(text[pos:])
+    return "".join(out)
+
+
+def mask_value(v, guard, counts):
+    """行の中の文字列を、入れ子までたどってすべて伏せる（キーの名前は変えない）。"""
+    if isinstance(v, str):
+        return mask_text(v, guard, counts)
+    if isinstance(v, list):
+        return [mask_value(x, guard, counts) for x in v]
+    if isinstance(v, dict):
+        return {k: mask_value(x, guard, counts) for k, x in v.items()}
+    return v
+
+
+def leftover(rows, guard):
+    """伏せたあとの行に、まだ個人情報らしき文字列があるか（あれば最初の種類）。"""
+    for r in rows:
+        for text in strings(r):
+            found = guard.find_personal_info(text)
+            if found:
+                return found[0][2]
+    return None
+
+
+def strings(v):
+    if isinstance(v, str):
+        yield v
+    elif isinstance(v, list):
+        for x in v:
+            yield from strings(x)
+    elif isinstance(v, dict):
+        for x in v.values():
+            yield from strings(x)
 
 
 def read_jsonl(path):
@@ -118,10 +159,10 @@ def read_jsonl(path):
     return rows
 
 
-def collect_errors(parent, stderr, secrets):
+def collect_errors(parent, stderr, secrets, guard):
     """Claude Code が出したエラーの文（利用上限・認証の失敗など）を、重ならないように集める。
     親セッションの実行記録の、is_error の結果と、error の付いた発言（rate_limit など）と、標準エラーの最後を見る。
-    トークンの値やトークンの形をした文字列を含むものは、中身を残さない。"""
+    トークンの値やトークンの形をした文字列を含むものは、中身を残さない。個人情報らしき文字列は伏せる。"""
     found = {}
 
     def add(kind, status, text):
@@ -130,6 +171,7 @@ def collect_errors(parent, stderr, secrets):
             return
         if any(s in text for s in secrets) or SECRET_SHAPES.search(text):
             text = "（トークンらしき文字列を含むので、中身は残さない）"
+        text = mask_text(text, guard, {})
         key = (kind, status, text)
         found[key] = found.get(key, 0) + 1
 
@@ -150,7 +192,7 @@ def collect_errors(parent, stderr, secrets):
 def end(a):
     guard = load_guard()
     secrets = [os.environ[k] for k in SECRET_ENVS if len(os.environ.get(k, "")) >= 8]
-    errors = collect_errors(a.parent, a.stderr, secrets)
+    errors = collect_errors(a.parent, a.stderr, secrets, guard)
 
     # 集める：親セッション（stream-json）と、Claude Code が手元に残した実行記録（各エージェントを含む）
     sources = []
@@ -164,24 +206,20 @@ def end(a):
                     rel = os.path.relpath(full, a.transcripts).replace(os.sep, "/")
                     sources.append(("transcripts/" + rel, full))
 
-    kept, reason = {}, None
+    kept, reason, masked = {}, None, {}
     for name, path in sources:
         raw = open(path, encoding="utf-8", errors="replace").read()
         if any(s in raw for s in secrets) or SECRET_SHAPES.search(raw):
-            reason = "トークンの値かトークンの形をした文字列があった"
+            reason = "トークンの値かトークンの形をした文字列があった（範囲：この起動の実行記録すべて。見つかった場所：" + name + "）"
             break
-        rows = [r for r in (keep_line(d) for d in read_jsonl(path)) if r is not None]
-        for r in rows:
-            for text in written_by_agent(r):
-                try:
-                    guard.check_personal_info(text)
-                except guard.Stop as stop:
-                    reason = "エージェントが書いた文に個人情報らしき文字列があった（" + stop.reason + "）"
-                    break
-            if reason:
-                break
-        if reason:
+        counts = {}
+        rows = [mask_value(r, guard, counts) for r in (keep_line(d) for d in read_jsonl(path)) if r is not None]
+        left = leftover(rows, guard)
+        if left:
+            reason = "伏せたあとにも個人情報らしき文字列（" + left + "）が残った（範囲：この起動の実行記録すべて。見つかった場所：" + name + "）"
             break
+        if counts:
+            masked[name] = counts
         kept[name] = rows
 
     run_dir = os.path.join(a.records, "runs", a.run_id)
@@ -215,10 +253,13 @@ def end(a):
         "minutes": round((now.timestamp() - float(a.start)) / 60, 1) if a.start else None,
         "exit": a.exit,
         "transcripts": "残した" if reason is None else "残さなかった：" + reason,
+        # 伏せた箇所：{ファイル: {種類: 件数}}。伏せる前の文字列は書かない
+        "masked": masked if reason is None else {},
         "guard_stops": len(stops),
         "errors": errors,
     })
-    print(f"実行記録：{'残した' if reason is None else '残さなかった（' + reason + '）'}　止めた操作：{len(stops)}件")
+    total = sum(n for c in masked.values() for n in c.values()) if reason is None else 0
+    print(f"実行記録：{'残した' if reason is None else '残さなかった（' + reason + '）'}　伏せた箇所：{total}件　止めた操作：{len(stops)}件")
     for e in errors:
         # GitHub Actions の画面にも出す
         print(f"::warning::Claude Code のエラー（{e['kind']}{'・' + str(e['status']) if e['status'] else ''}、{e['count']}回）：{e['text']}")
