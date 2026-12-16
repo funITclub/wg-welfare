@@ -438,13 +438,31 @@ def pr_base(target, cwd):
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
 
 
-STANCE = re.compile(r"\s*【([^】]+)】\s*(賛成|反対)")
+STANCE = re.compile(r"\s*【([^】]+)】\s*(賛成|反対|意見なし)")
+
+
+def when(text):
+    """GitHub の日時（2026-12-16T06:00:00Z・+09:00 など）を比べられる形にする。読めなければ None。"""
+    from datetime import datetime
+    try:
+        return datetime.fromisoformat((text or "").replace("Z", "+00:00"))
+    except ValueError:
+        return None
+
+
+def all_agents():
+    """エージェントの名前（.claude/agents/ にある定義のファイル名）。"""
+    d = os.path.join(project_dir(), ".claude", "agents")
+    try:
+        return sorted(f[:-3] for f in os.listdir(d) if f.endswith(".md"))
+    except OSError:
+        return []
 
 
 def pr_consent(target, cwd):
-    """PRのタイトル・出した人・コメントとレビュー。確かめられなければ None。"""
+    """PRのタイトル・出した人・コメントとレビュー・コミット。確かめられなければ None。"""
     try:
-        out = subprocess.run(["gh", "pr", "view", target, "--json", "title,author,comments,reviews"],
+        out = subprocess.run(["gh", "pr", "view", target, "--json", "title,author,comments,reviews,commits"],
                              cwd=cwd, capture_output=True, text=True, timeout=20)
         return json.loads(out.stdout) if out.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
@@ -453,14 +471,22 @@ def pr_consent(target, cwd):
 
 def check_merge_consent(target, cwd):
     """develop などへのマージ（第6条6）：出したエージェントだけがマージする。
-    出した者以外の1体以上の最後の立場が「賛成」で、「反対」の立場が1体もないときだけ通す。
-    数えるのは、PRを出したのと同じアカウントが書いた、「【名前】賛成」「【名前】反対」で始まるコメントとレビュー。"""
+    出した者以外の全員が、最後のコミットのあとに立場（賛成・反対・意見なし）を表し、
+    反対が0、賛成が1以上のときだけ通す。
+    数えるのは、PRを出したのと同じアカウントが書いた、「【名前】賛成」などで始まるコメントとレビュー。"""
     pr = pr_consent(target, cwd)
     if not isinstance(pr, dict) or not pr.get("title"):
-        raise Stop("第6条6", "PRを出したのが誰か、賛成と反対を確かめられないため、マージを止めた")
+        raise Stop("第6条6", "PRを出したのが誰か、立場とコミットを確かめられないため、マージを止めた")
     me = agent_name()
     if not pr["title"].startswith(tag()):
         raise Stop("第6条6", "マージするのはPRを出したエージェントだけ。ほかのエージェントや人間が出したPRはマージしない")
+    others = [n for n in all_agents() if n != me]
+    if not others:
+        raise Stop("第6条6", "エージェントの一覧（.claude/agents/）を確かめられないため、マージを止めた")
+    dates = [when(c.get("committedDate")) for c in pr.get("commits") or []]
+    if not dates or None in dates:
+        raise Stop("第6条6", "PRの最後のコミットの日時を確かめられないため、マージを止めた")
+    last_commit = max(dates)
     login = (pr.get("author") or {}).get("login")
     said = []
     for c in pr.get("comments") or []:
@@ -468,16 +494,22 @@ def check_merge_consent(target, cwd):
     for r in pr.get("reviews") or []:
         said.append((r.get("submittedAt") or "", (r.get("author") or {}).get("login"), r.get("body") or ""))
     stance = {}
-    for _, who, body in sorted(said, key=lambda x: x[0]):
+    said = [(when(t), who, body) for t, who, body in said]
+    for t, who, body in sorted((x for x in said if x[0]), key=lambda x: x[0]):
         m = STANCE.match(body)
-        if not m or who != login or m.group(1) == me:
+        # 最後のコミットより前の立場は数えない（直したら全員があらためて検討する）
+        if not m or who != login or m.group(1) not in others or t <= last_commit:
             continue
         stance[m.group(1)] = m.group(2)
-    against = sorted(n for n, v in stance.items() if v == "反対")
+    missing = [n for n in others if n not in stance]
+    if missing:
+        raise Stop("第6条6", "最後のコミットのあとに、まだ立場を表していないエージェントがいる（" + "・".join(missing)
+                   + "）。全員が検討するのを待つ")
+    against = [n for n in others if stance[n] == "反対"]
     if against:
-        raise Stop("第6条6", "「反対」の立場のエージェントがいる（" + "・".join(against) + "）。反対があるあいだはマージせず、相談を続ける")
+        raise Stop("第6条6", "「反対」の立場のエージェントがいる（" + "・".join(against) + "）。反対に応え、相談を続ける")
     if "賛成" not in stance.values():
-        raise Stop("第6条6", "出した者以外の「賛成」がまだない。ほかのエージェントが「【名前】賛成」と書くのを待つ")
+        raise Stop("第6条6", "「賛成」のエージェントがいない（全員が意見なし）。マージしない")
 
 
 def check_not_human_branch(target, cwd, what):
