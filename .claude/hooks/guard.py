@@ -438,23 +438,46 @@ def pr_base(target, cwd):
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
 
 
-def pr_title(target, cwd):
-    """PRのタイトル。確かめられなければ None。"""
+STANCE = re.compile(r"\s*【([^】]+)】\s*(賛成|反対)")
+
+
+def pr_consent(target, cwd):
+    """PRのタイトル・出した人・コメントとレビュー。確かめられなければ None。"""
     try:
-        out = subprocess.run(["gh", "pr", "view", target, "--json", "title", "--jq", ".title"],
+        out = subprocess.run(["gh", "pr", "view", target, "--json", "title,author,comments,reviews"],
                              cwd=cwd, capture_output=True, text=True, timeout=20)
-    except (OSError, subprocess.TimeoutExpired):
+        return json.loads(out.stdout) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         return None
-    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
 
 
-def check_not_own_pr(target, cwd):
-    """自分が出したPR（タイトルが【自分の名前】で始まる）を、自分でマージしない（第6条6）。"""
-    title = pr_title(target, cwd)
-    if title is None:
-        raise Stop("第6条6", "PRを出したのが誰かを確かめられないため、マージを止めた")
-    if title.startswith(tag()):
-        raise Stop("第6条6", "自分が出したPRは、自分でマージしない。ほかのエージェントの賛成を待ち、出した者以外がマージする")
+def check_merge_consent(target, cwd):
+    """develop などへのマージ（第6条6）：出したエージェントだけがマージする。
+    出した者以外の1体以上の最後の立場が「賛成」で、「反対」の立場が1体もないときだけ通す。
+    数えるのは、PRを出したのと同じアカウントが書いた、「【名前】賛成」「【名前】反対」で始まるコメントとレビュー。"""
+    pr = pr_consent(target, cwd)
+    if not isinstance(pr, dict) or not pr.get("title"):
+        raise Stop("第6条6", "PRを出したのが誰か、賛成と反対を確かめられないため、マージを止めた")
+    me = agent_name()
+    if not pr["title"].startswith(tag()):
+        raise Stop("第6条6", "マージするのはPRを出したエージェントだけ。ほかのエージェントや人間が出したPRはマージしない")
+    login = (pr.get("author") or {}).get("login")
+    said = []
+    for c in pr.get("comments") or []:
+        said.append((c.get("createdAt") or "", (c.get("author") or {}).get("login"), c.get("body") or ""))
+    for r in pr.get("reviews") or []:
+        said.append((r.get("submittedAt") or "", (r.get("author") or {}).get("login"), r.get("body") or ""))
+    stance = {}
+    for _, who, body in sorted(said, key=lambda x: x[0]):
+        m = STANCE.match(body)
+        if not m or who != login or m.group(1) == me:
+            continue
+        stance[m.group(1)] = m.group(2)
+    against = sorted(n for n, v in stance.items() if v == "反対")
+    if against:
+        raise Stop("第6条6", "「反対」の立場のエージェントがいる（" + "・".join(against) + "）。反対があるあいだはマージせず、相談を続ける")
+    if "賛成" not in stance.values():
+        raise Stop("第6条6", "出した者以外の「賛成」がまだない。ほかのエージェントが「【名前】賛成」と書くのを待つ")
 
 
 def check_not_human_branch(target, cwd, what):
@@ -481,7 +504,7 @@ def check_gh(words, cwd):
         check_not_human_branch(target, cwd, "マージ")
         if target:
             check_internal(target, cwd)
-            check_not_own_pr(target, cwd)
+            check_merge_consent(target, cwd)
     if sub == ["pr", "review"] and any(a == "-a" or a.startswith("--approve") for a in rest):
         nums = target_numbers(rest)
         check_not_human_branch(nums[0] if nums else None, cwd, "承認")
