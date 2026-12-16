@@ -191,7 +191,7 @@ jobs:
             --run-id "${{ github.run_id }}" --event "${{ github.event_name }}" \
             --start "${{ steps.limit.outputs.start }}" --exit "${{ steps.run.outputs.exit }}" \
             --parent "$RUNNER_TEMP/parent.jsonl" --transcripts "$HOME/.claude/projects" \
-            --guard-diff "$RUNNER_TEMP/guard-diff.jsonl"
+            --guard-diff "$RUNNER_TEMP/guard-diff.jsonl" --stderr "$RUNNER_TEMP/parent.err"
           git -C "$RECORDS" add -A
           git -C "$RECORDS" commit -q -m "記録：${{ github.run_id }}（${{ github.event_name }}）" || true
           git -C "$RECORDS" push -q origin records

@@ -138,6 +138,14 @@ C=[
 ("リダイレクトでワークフロー",bash("echo x >> .github/workflows/agents.yml"),2),
 ("記録の仕組みを書く",write(".github/scripts/records.py"),2),
 ("--agent で起動（agent_id なし）",{"agent_type":"jissou","tool_name":"Bash","cwd":P,"tool_input":{"command":"ls"}},2),
+# v0.4.1 誤りの直し（動作確認5で見つかったもの）
+("2>&1 を付けた push",bash("git push -u origin agent/jissou/x 2>&1"),0),
+("2>/dev/null を付けた push",bash("git push origin agent/jissou/x 2>/dev/null"),0),
+("2>&1 を付けても main への push は止める",bash("git push origin main 2>&1"),2),
+("リダイレクトで憲法（変わらず止める）",bash("cat x 2>&1 > CONSTITUTION.md"),2),
+("Co-Authored-By の noreply",bash("gh pr create -t 【jissou】x -b 'Co-Authored-By: Claude <noreply@anthropic.com>'"),0),
+("GitHub の noreply",write("a.md","t@users.noreply.github.com"),0),
+("noreply でない実在風のメール（変わらず止める）",write("a.md","taro.noreply@gmail.com"),2),
 ]
 fails=0
 for name,inp,want in C:
@@ -146,6 +154,8 @@ for name,inp,want in C:
     ok=r.returncode==want; fails+=not ok
     print(("OK  " if ok else "NG  ")+f"{name}: exit={r.returncode} {r.stderr.strip()[:70]}")
 # 停止記録の「誰が」：agent_id がなければ、agent_type があっても「親セッション」と書く
+subprocess.run(["python3", G], input=json.dumps({"agent_type": "jissou", "tool_name": "Bash", "cwd": P, "tool_input": {"command": "ls"}}),
+               capture_output=True, text=True, env=env, cwd=P)
 last = open(os.path.join(P, "docs", "records", "guard-log.jsonl"), encoding="utf-8").read().splitlines()[-1]
 ok = json.loads(last)["agent"] == "親セッション"; fails += not ok; total = len(C) + 1
 print(("OK  " if ok else "NG  ") + "停止記録の名前（--agent で起動）: " + json.loads(last)["agent"])
