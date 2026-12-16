@@ -145,5 +145,24 @@ try:
 finally:
     records.mask_value = orig
 
+# 7. 往復の記録と、前の起動の最後の往復の時刻（第6条5）
+tmp = tempfile.mkdtemp(prefix="recordstest-")
+rec = os.path.join(tmp, "rec")
+os.makedirs(rec)
+out = subprocess.run([sys.executable, R, "last-round-start", "--records", rec], capture_output=True, text=True)
+check("往復：記録がないときは何も出さない", out.stdout.strip() == "", out.stdout)
+parent = os.path.join(tmp, "parent.jsonl")
+with open(parent, "w", encoding="utf-8") as f:
+    f.write(json.dumps(assistant({"type": "text", "text": "【jissou】作業を終えた"}), ensure_ascii=False) + "\n")
+for run_id, rounds, start in (("1", "2", "2026-12-16T06:10:00Z"), ("2", "3", "2026-12-16T07:20:00Z")):
+    subprocess.run([sys.executable, R, "end", "--records", rec, "--run-id", run_id, "--event", "t", "--start", "0",
+                    "--exit", "0", "--parent", parent, "--rounds", rounds, "--last-round-start", start],
+                   capture_output=True, text=True, check=True)
+wake = [json.loads(l) for l in open(records.wakes_file(rec), encoding="utf-8")][-1]
+check("往復：wakes/ に往復の回数と最後の往復の時刻", wake["rounds"] == 3 and wake["last_round_start"] == "2026-12-16T07:20:00Z",
+      json.dumps(wake, ensure_ascii=False))
+out = subprocess.run([sys.executable, R, "last-round-start", "--records", rec], capture_output=True, text=True)
+check("往復：最後の起動の、最後の往復の時刻を出す", out.stdout.strip() == "2026-12-16T07:20:00Z", out.stdout)
+
 print(f"{ok + ng}件中 {ok}件が想定どおり")
 sys.exit(1 if ng else 0)
