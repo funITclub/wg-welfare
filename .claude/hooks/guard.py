@@ -95,15 +95,18 @@ def is_protected(path):
     return r in PROTECTED_FILES or r.startswith(PROTECTED_DIRS)
 
 
-def check_personal_info(text, article_reason_prefix=""):
-    for m in PHONE.findall(text):
-        digits = re.sub(r"\D", "", m)
+def find_personal_info(text):
+    """個人情報らしき文字列の場所を返す：[(始まり, 終わり, 種類, 止める理由), ...]。
+    check_personal_info（止める）と records.py（実行記録を伏せて残す）が同じ見分け方を使うためのもの。"""
+    found = []
+    for m in PHONE.finditer(text):
+        digits = re.sub(r"\D", "", m.group(0))
         if 10 <= len(digits) <= 11 and set(digits) != {"0"}:
-            raise Stop("第4条1", article_reason_prefix + "電話番号らしき文字列がある。架空データは 000-0000-0000 の形にする")
-    if MOBILE.search(text):
-        raise Stop("第4条1", article_reason_prefix + "携帯電話の番号らしき文字列がある。架空データは 000-0000-0000 の形にする")
-    if TWELVE_DIGITS.search(text):
-        raise Stop("第4条1", article_reason_prefix + "12桁の数字（個人番号の可能性）がある。架空データでも使わない")
+            found.append((m.start(), m.end(), "電話番号", "電話番号らしき文字列がある。架空データは 000-0000-0000 の形にする"))
+    for m in MOBILE.finditer(text):
+        found.append((m.start(), m.end(), "携帯電話の番号", "携帯電話の番号らしき文字列がある。架空データは 000-0000-0000 の形にする"))
+    for m in TWELVE_DIGITS.finditer(text):
+        found.append((m.start(), m.end(), "12桁の数字", "12桁の数字（個人番号の可能性）がある。架空データでも使わない"))
     for m in EMAIL.finditer(text):
         # noreply の宛先（Co-Authored-By の noreply@anthropic.com、GitHub の users.noreply.github.com など）は
         # 個人の連絡先ではないので許す
@@ -111,7 +114,14 @@ def check_personal_info(text, article_reason_prefix=""):
         if re.fullmatch(r"no-?reply([+-][\w.-]*)?", local) or m.group(1).lower().endswith("users.noreply.github.com"):
             continue
         if not EMAIL_OK.search(m.group(1).lower()):
-            raise Stop("第4条1", article_reason_prefix + "メールアドレスがある。架空データは @example.com などを使う")
+            found.append((m.start(), m.end(), "メールアドレス", "メールアドレスがある。架空データは @example.com などを使う"))
+    return found
+
+
+def check_personal_info(text, article_reason_prefix=""):
+    found = find_personal_info(text)
+    if found:
+        raise Stop("第4条1", article_reason_prefix + found[0][3])
 
 
 def written_text(tool_input):
