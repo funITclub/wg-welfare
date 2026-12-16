@@ -153,7 +153,7 @@ jobs:
             *)
               since=$(python3 .github/scripts/records.py last-round-start --records "$RECORDS")
               if [ -n "$since" ]; then
-                moved=$(gh api "repos/$REPO/issues?state=all&since=$since&per_page=1" --jq length 2>/dev/null || echo 1)
+                moved=$(python3 .github/scripts/moved.py --repo "$REPO" --since "$since")
                 if [ "$moved" = "0" ]; then
                   echo "::notice::前の起動の最後の往復（${since}）のあとに、Issue・PR・コメントが動いていないので、起こしません"
                   echo "go=false" >> "$GITHUB_OUTPUT"; exit 0
@@ -210,7 +210,8 @@ jobs:
             echo "往復 ${r} の終わり：exit=$code"
             # エラー（利用上限・認証の失敗・時間切れなど）のときは、続けない
             if [ "$code" -ne 0 ]; then break; fi
-            moved=$(gh api "repos/$REPO/issues?state=all&since=$round_start&per_page=1" --jq length 2>/dev/null || echo 0)
+            # Issue・PR・コメント・レビューのどれかが動いたか（issues?since= だけでは PR へのコメントを見落とす）
+            moved=$(python3 .github/scripts/moved.py --repo "$REPO" --since "$round_start")
             if [ "$moved" = "0" ]; then echo "往復 ${r} では、Issue・PR・コメントが動かなかったので終えます"; break; fi
             [ "$r" -lt "$MAX_ROUNDS" ] && echo "往復 ${r} で Issue・PR・コメントが動いたので、続けて全員を起こします"
           done
