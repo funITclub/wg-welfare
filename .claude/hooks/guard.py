@@ -438,6 +438,25 @@ def pr_base(target, cwd):
     return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
 
 
+def pr_title(target, cwd):
+    """PRのタイトル。確かめられなければ None。"""
+    try:
+        out = subprocess.run(["gh", "pr", "view", target, "--json", "title", "--jq", ".title"],
+                             cwd=cwd, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return out.stdout.strip() if out.returncode == 0 and out.stdout.strip() else None
+
+
+def check_not_own_pr(target, cwd):
+    """自分が出したPR（タイトルが【自分の名前】で始まる）を、自分でマージしない（第6条6）。"""
+    title = pr_title(target, cwd)
+    if title is None:
+        raise Stop("第6条6", "PRを出したのが誰かを確かめられないため、マージを止めた")
+    if title.startswith(tag()):
+        raise Stop("第6条6", "自分が出したPRは、自分でマージしない。ほかのエージェントの賛成を待ち、出した者以外がマージする")
+
+
 def check_not_human_branch(target, cwd, what):
     base = pr_base(target, cwd)
     if base is None:
@@ -462,6 +481,7 @@ def check_gh(words, cwd):
         check_not_human_branch(target, cwd, "マージ")
         if target:
             check_internal(target, cwd)
+            check_not_own_pr(target, cwd)
     if sub == ["pr", "review"] and any(a == "-a" or a.startswith("--approve") for a in rest):
         nums = target_numbers(rest)
         check_not_human_branch(nums[0] if nums else None, cwd, "承認")

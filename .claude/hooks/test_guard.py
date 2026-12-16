@@ -24,11 +24,14 @@ P2 = os.path.join(TMP, "proj2")
 subprocess.run(["git", "clone", "-q", P, P2], check=True)
 subprocess.run(["git", "switch", "-q", "-c", "agent/jissou/x"], cwd=P2, check=True)
 # 偽の gh：#1・#5 はメンバー、#2 は外部、#4 はコラボレーター、ほかは確かめられない
-# PRのマージ先：#1・#3 は main、#5 は agent/youken/kit、#6 は records、番号なしは確かめられない
+# PRのマージ先：#1・#3 は main、#5 は agent/youken/kit、#6 は records、#8 は develop、番号なしは確かめられない
+# PRのタイトル：#5 は youken が、#8 は jissou（テストで動くエージェント）が出したもの
 with open(os.path.join(BIN, "gh"), "w") as f:
     f.write("#!/bin/bash\ncase \"$*\" in "
+            "'pr view 5 --json title'*) echo 【youken】要件;; 'pr view 8 --json title'*) echo 【jissou】実装;; "
+            "'pr view 8 '*) echo develop;; "
             "'pr view 1 '*|'pr view 3 '*) echo main;; 'pr view 5 '*) echo agent/youken/kit;; 'pr view 6 '*) echo records;; "
-            "*issues/1\\ *|*issues/5\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
+            "*issues/1\\ *|*issues/5\\ *|*issues/8\\ *) echo MEMBER;; *issues/2\\ *) echo NONE;; *issues/4\\ *) echo COLLABORATOR;; *) exit 1;; esac\n")
 os.chmod(os.path.join(BIN, "gh"), 0o755)
 env=dict(os.environ,CLAUDE_PROJECT_DIR=P,PATH=BIN+":"+os.environ["PATH"])
 def bash(c,cwd=P): return {"agent_id":"a","agent_type":"jissou","tool_name":"Bash","cwd":cwd,"tool_input":{"command":c}}
@@ -125,6 +128,9 @@ C=[
 ("records へのマージ",bash("gh pr merge 6"),2),
 ("今のブランチのPRをマージ（マージ先を確かめられない）",bash("gh pr merge"),2),
 ("ブランチ名でマージ",bash("gh pr merge agent/youken/kit"),2),
+# v0.5 develop へのマージ：自分が出したPRは自分でマージしない（第6条6）
+("自分が出したPRを自分でマージ",bash("gh pr merge 8 --squash"),2),
+("ほかのエージェントが出したPRをマージ",bash("gh pr merge 5 --squash"),0),
 ("main 以外へのPRの承認",bash("gh pr review 5 --approve -b 【jissou】受け入れ条件を満たす"),0),
 ("外部のIssueを閉じる",bash("gh issue close 2"),2),
 ("番号のないクローズ",bash("echo 1 | xargs gh issue close"),2),
