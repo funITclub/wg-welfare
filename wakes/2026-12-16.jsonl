@@ -3,3 +3,4 @@
 {"phase": "start", "time": "2026-12-16T14:58:23+09:00", "run_id": "49729369353", "event": "pull_request_target"}
 {"phase": "end", "time": "2026-12-16T14:59:30+09:00", "run_id": "49729369353", "event": "pull_request_target", "minutes": 1.1, "exit": "0", "transcripts": "残した", "guard_stops": 2, "errors": []}
 {"phase": "start", "time": "2026-12-16T15:52:41+09:00", "run_id": "49738654599", "event": "workflow_dispatch"}
+{"phase": "end", "time": "2026-12-16T15:53:54+09:00", "run_id": "49738654599", "event": "workflow_dispatch", "minutes": 1.2, "exit": "0", "rounds": 2, "last_round_start": "2026-12-16T06:53:26Z", "transcripts": "残した", "masked": {"transcripts/-home-runner-work-wg-welfare-wg-welfare/a2b01ebf-afc8-4023-9c17-983a9213c8fa/subagents/agent-ab2de44138476a720.jsonl": {"12桁の数字": 1}, "transcripts/-home-runner-work-wg-welfare-wg-welfare/5eaa7fd1-c89a-4f00-a22d-badc6b9f2d5c/subagents/agent-a8bcc0132b1bcbbb0.jsonl": {"12桁の数字": 1}}, "guard_stops": 0, "errors": []}
